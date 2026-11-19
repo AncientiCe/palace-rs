@@ -5,10 +5,8 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
-use std::hash::{Hash, Hasher};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
@@ -19,45 +17,150 @@ use crate::store::{add_drawer_with_id, DrawerFilter, VectorSource};
 
 const TOP_K: usize = 10;
 
-/// Session vectors for one model, keyed by a hash of the session text.
-/// LongMemEval haystacks share about a fifth of their sessions, so each
-/// distinct session is embedded once per run.
-#[derive(Default)]
-struct EmbeddingCache {
+/// Document vectors keyed by a hash of the text. LongMemEval haystacks share
+/// about a fifth of their sessions, so each distinct text is embedded once
+/// per run; with a directory, once per recipe across runs, since S takes
+/// about 25 minutes to embed and M about 90.
+///
+/// A recipe names everything that shapes a vector (model, sequence length,
+/// tokenizer revision) and gets its own file, `<dir>/<recipe>.vectors`:
+/// records of a little-endian u64 text key, u32 dimension and f32 values,
+/// appended by [`VectorCache::flush`].
+pub struct VectorCache {
+    path: Option<std::path::PathBuf>,
     vectors: HashMap<u64, Vec<f32>>,
+    pending: Vec<u64>,
 }
 
-impl EmbeddingCache {
-    fn embed(&mut self, model: &'static ModelSpec, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        let keys: Vec<u64> = texts.iter().map(|text| text_key(text)).collect();
-        let mut missing_keys = Vec::new();
-        let mut missing_texts = Vec::new();
-        for (key, text) in keys.iter().zip(texts) {
-            if !self.vectors.contains_key(key) && !missing_keys.contains(key) {
-                missing_keys.push(*key);
-                missing_texts.push(*text);
+impl VectorCache {
+    /// Load the recipe's vectors from `dir`, or start an in-memory cache
+    /// when `dir` is `None`. A torn last record (an interrupted flush) is
+    /// ignored.
+    pub fn open(dir: Option<&Path>, recipe: &str) -> Result<Self> {
+        let mut cache = Self {
+            path: None,
+            vectors: HashMap::new(),
+            pending: Vec::new(),
+        };
+        let Some(dir) = dir else {
+            return Ok(cache);
+        };
+        fs::create_dir_all(dir)
+            .with_context(|| format!("creating vector cache dir {}", dir.display()))?;
+        let path = dir.join(format!("{recipe}.vectors"));
+        if path.exists() {
+            let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            let mut at = 0;
+            while at + 12 <= bytes.len() {
+                let key = u64::from_le_bytes(bytes[at..at + 8].try_into()?);
+                let dim = u32::from_le_bytes(bytes[at + 8..at + 12].try_into()?) as usize;
+                let end = at + 12 + dim * 4;
+                if end > bytes.len() {
+                    break;
+                }
+                let vector = bytes[at + 12..end]
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect();
+                cache.vectors.insert(key, vector);
+                at = end;
             }
         }
-        if !missing_texts.is_empty() {
-            let embeddings = crate::embedder::embed_documents_with(model, &missing_texts)?;
-            if embeddings.len() != missing_texts.len() {
+        cache.path = Some(path);
+        Ok(cache)
+    }
+
+    pub fn get(&self, text: &str) -> Option<&[f32]> {
+        self.vectors.get(&text_key(text)).map(Vec::as_slice)
+    }
+
+    pub fn insert(&mut self, text: &str, vector: Vec<f32>) {
+        let key = text_key(text);
+        if self.vectors.insert(key, vector).is_none() {
+            self.pending.push(key);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.vectors.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vectors.is_empty()
+    }
+
+    /// Append vectors inserted since the last flush to the recipe's file.
+    pub fn flush(&mut self) -> Result<()> {
+        let Some(path) = &self.path else {
+            self.pending.clear();
+            return Ok(());
+        };
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let mut bytes = Vec::new();
+        for key in &self.pending {
+            let vector = &self.vectors[key];
+            bytes.extend_from_slice(&key.to_le_bytes());
+            bytes.extend_from_slice(&(vector.len() as u32).to_le_bytes());
+            for value in vector {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        file.write_all(&bytes)
+            .with_context(|| format!("appending to {}", path.display()))?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    fn embed(&mut self, model: &'static ModelSpec, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        let mut missing: Vec<&str> = Vec::new();
+        let mut seen = HashSet::new();
+        for text in texts {
+            if self.get(text).is_none() && seen.insert(text_key(text)) {
+                missing.push(text);
+            }
+        }
+        if !missing.is_empty() {
+            let embeddings = crate::embedder::embed_documents_with(model, &missing)?;
+            if embeddings.len() != missing.len() {
                 anyhow::bail!(
                     "embed_documents_with returned {} vectors for {} inputs",
                     embeddings.len(),
-                    missing_texts.len()
+                    missing.len()
                 );
             }
-            self.vectors
-                .extend(missing_keys.into_iter().zip(embeddings));
+            for (text, vector) in missing.into_iter().zip(embeddings) {
+                self.insert(text, vector);
+            }
         }
-        Ok(keys.iter().map(|key| self.vectors[key].clone()).collect())
+        Ok(texts
+            .iter()
+            .map(|text| self.get(text).expect("embedded above").to_vec())
+            .collect())
     }
 }
 
+/// The recipe a model's document vectors are cached under.
+pub fn vector_recipe(model: &ModelSpec) -> String {
+    format!(
+        "{}-seq{}-tok{}",
+        model.id,
+        model.max_seq_len,
+        crate::embedder::TOKENIZER_REVISION
+    )
+}
+
+/// A key that stays the same across Rust versions, unlike `DefaultHasher`,
+/// so cached vectors stay findable.
 fn text_key(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
+    let hash = blake3::hash(text.as_bytes());
+    u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -334,6 +437,9 @@ pub struct RunOptions {
     /// LongMemEval only: also evaluate the abstention (`_abs`) questions,
     /// which are skipped by default. Each still names its gold sessions.
     pub include_abstention: bool,
+    /// Keep document vectors in this directory across runs, one file per
+    /// model recipe. `None` embeds everything afresh.
+    pub vector_cache_dir: Option<std::path::PathBuf>,
 }
 
 /// How sessions become drawers. Chunked modes rank a session by its best chunk.
@@ -618,7 +724,10 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
             Chunking::Sentence => "user sentence pairs, best pair per session",
         }
     );
-    let mut cache = EmbeddingCache::default();
+    let mut cache = VectorCache::open(
+        options.vector_cache_dir.as_deref(),
+        &vector_recipe(options.model),
+    )?;
     for (index, instance) in instances.iter().enumerate() {
         let case = match run_case(instance, options, &mut cache) {
             Ok(case) => {
@@ -681,6 +790,7 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
 
         let done = index + 1;
         if done == total || done % progress_interval == 0 {
+            cache.flush()?;
             let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
             let rate = done as f64 / elapsed_secs;
             let eta_secs = if rate > 0.0 {
@@ -731,7 +841,7 @@ pub fn prepare_beam_jsonl(input_path: &Path, output_path: &Path) -> Result<usize
 fn run_case(
     instance: &BenchmarkInstance,
     options: &RunOptions,
-    cache: &mut EmbeddingCache,
+    cache: &mut VectorCache,
 ) -> Result<CaseOutput> {
     let benchmark = options.benchmark.as_str();
     let conn = crate::db::open_in_memory()?;

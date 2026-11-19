@@ -167,6 +167,7 @@ fn run_benchmark_processes_multiple_questions_in_bm25_only_mode() {
         chunking: Chunking::Session,
         dump_chunks: 0,
         include_abstention: false,
+        vector_cache_dir: None,
     })
     .expect("benchmark should run end-to-end in bm25-only mode");
 
@@ -222,6 +223,7 @@ fn chunked_mode_ranks_each_session_once_by_its_best_chunk() {
         chunking: Chunking::Text,
         dump_chunks: 0,
         include_abstention: false,
+        vector_cache_dir: None,
     })
     .expect("chunked benchmark should run");
 
@@ -287,6 +289,7 @@ fn exchange_mode_chunks_sessions_the_way_the_conversation_miner_does() {
         chunking: Chunking::Exchange,
         dump_chunks: 0,
         include_abstention: false,
+        vector_cache_dir: None,
     })
     .expect("exchange benchmark should run");
 
@@ -295,4 +298,33 @@ fn exchange_mode_chunks_sessions_the_way_the_conversation_miner_does() {
         "one drawer per user turn and its reply: 3 + 2"
     );
     assert_eq!(summary.hits_at_1, 1);
+}
+
+#[test]
+fn vector_cache_persists_by_recipe() {
+    use palace::benchmarks::VectorCache;
+    let dir = tempfile::tempdir().unwrap();
+
+    let mut cache = VectorCache::open(Some(dir.path()), "model-a-seq128").unwrap();
+    assert!(cache.get("hello").is_none());
+    cache.insert("hello", vec![1.0, 2.0]);
+    cache.insert("world", vec![3.0, 4.0]);
+    cache.flush().unwrap();
+    cache.insert("later", vec![5.0, 6.0]);
+    cache.flush().unwrap();
+
+    let reopened = VectorCache::open(Some(dir.path()), "model-a-seq128").unwrap();
+    assert_eq!(reopened.len(), 3);
+    assert_eq!(reopened.get("hello"), Some(&[1.0, 2.0][..]));
+    assert_eq!(reopened.get("later"), Some(&[5.0, 6.0][..]));
+
+    // Another recipe (sequence length, tokenizer revision) never sees them.
+    let other = VectorCache::open(Some(dir.path()), "model-a-seq512").unwrap();
+    assert_eq!(other.len(), 0);
+
+    // Without a directory the cache lives in memory only.
+    let mut memory = VectorCache::open(None, "model-a-seq128").unwrap();
+    memory.insert("hello", vec![1.0]);
+    memory.flush().unwrap();
+    assert_eq!(memory.get("hello"), Some(&[1.0][..]));
 }

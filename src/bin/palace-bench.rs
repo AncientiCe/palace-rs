@@ -54,6 +54,10 @@ struct RunArgs {
     /// the full 500-question set. Skipped by default.
     #[arg(long)]
     include_abstention: bool,
+    /// Keep document vectors here across runs, one file per model recipe
+    /// (model, sequence length, tokenizer revision).
+    #[arg(long)]
+    vector_cache: Option<PathBuf>,
 }
 
 #[cfg(feature = "benchmarks")]
@@ -159,6 +163,7 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
             chunking: args.chunking,
             dump_chunks: args.dump_chunks,
             include_abstention: args.include_abstention,
+            vector_cache_dir: args.vector_cache.clone(),
         })?;
         println!("{}", serde_json::to_string_pretty(&summary)?);
         summaries.push(summary);
