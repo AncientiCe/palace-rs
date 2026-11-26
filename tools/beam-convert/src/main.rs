@@ -40,6 +40,17 @@ struct CanonicalInstance {
     conversation_id: String,
     sessions: Vec<CanonicalSession>,
     answer_session_ids: Vec<String>,
+    /// The turns BEAM cites as evidence (`source_chat_ids`), in cited order,
+    /// for scoring whether retrieval returned the evidence itself.
+    answer_turns: Vec<AnswerTurn>,
+}
+
+#[derive(Serialize, Clone)]
+struct AnswerTurn {
+    id: i64,
+    session_id: String,
+    role: String,
+    content: String,
 }
 
 fn main() -> ExitCode {
@@ -55,7 +66,10 @@ fn main() -> ExitCode {
     let output = PathBuf::from(&args[2]);
     match run(&input, &output) {
         Ok(written) => {
-            println!("wrote {written} probing-question rows to {}", output.display());
+            println!(
+                "wrote {written} probing-question rows to {}",
+                output.display()
+            );
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -90,12 +104,12 @@ fn run(input: &PathBuf, output: &PathBuf) -> Result<usize> {
 fn emit_row<W: Write>(row: &Row, row_index: usize, writer: &mut W) -> Result<usize> {
     let conversation_id = field_string(row, "conversation_id")
         .unwrap_or_else(|| format!("conversation-{}", row_index + 1));
-    let chat = field(row, "chat")
-        .ok_or_else(|| anyhow!("row {row_index}: missing `chat`"))?;
+    let chat = field(row, "chat").ok_or_else(|| anyhow!("row {row_index}: missing `chat`"))?;
     let probing_blob = field_string(row, "probing_questions")
         .ok_or_else(|| anyhow!("row {row_index}: missing `probing_questions`"))?;
 
     let mut chat_to_session: HashMap<i64, String> = HashMap::new();
+    let mut turns_by_id: HashMap<i64, AnswerTurn> = HashMap::new();
     let mut sessions: Vec<CanonicalSession> = Vec::new();
     for (session_index, session_field) in iter_list(chat).enumerate() {
         let session_id = format!("session-{session_index}");
@@ -109,6 +123,15 @@ fn emit_row<W: Write>(row: &Row, row_index: usize, writer: &mut W) -> Result<usi
             let content = field_string(turn_group, "content").unwrap_or_default();
             if let Some(id) = field_int(turn_group, "id") {
                 chat_to_session.insert(id, session_id.clone());
+                turns_by_id.insert(
+                    id,
+                    AnswerTurn {
+                        id,
+                        session_id: session_id.clone(),
+                        role: role.clone(),
+                        content: content.clone(),
+                    },
+                );
             }
             if !content.is_empty() {
                 content_lines.push(format!("{role}: {content}"));
@@ -141,6 +164,14 @@ fn emit_row<W: Write>(row: &Row, row_index: usize, writer: &mut W) -> Result<usi
             };
             let chat_ids = collect_chat_ids(item_obj.get("source_chat_ids"));
             let mut answer_session_ids: Vec<String> = Vec::new();
+            let mut answer_turns: Vec<AnswerTurn> = Vec::new();
+            for &chat_id in &chat_ids {
+                if let Some(turn) = turns_by_id.get(&chat_id) {
+                    if !answer_turns.iter().any(|existing| existing.id == chat_id) {
+                        answer_turns.push(turn.clone());
+                    }
+                }
+            }
             for chat_id in chat_ids {
                 if let Some(sid) = chat_to_session.get(&chat_id) {
                     if !answer_session_ids.iter().any(|existing| existing == sid) {
@@ -156,6 +187,7 @@ fn emit_row<W: Write>(row: &Row, row_index: usize, writer: &mut W) -> Result<usi
                 conversation_id: conversation_id.clone(),
                 sessions: sessions.iter().map(clone_session).collect(),
                 answer_session_ids,
+                answer_turns,
             };
             serde_json::to_writer(&mut *writer, &record)?;
             writer.write_all(b"\n")?;
@@ -252,5 +284,4 @@ mod tests {
         assert!(collect_chat_ids(Some(&serde_json::Value::Null)).is_empty());
         assert!(collect_chat_ids(None).is_empty());
     }
-
 }

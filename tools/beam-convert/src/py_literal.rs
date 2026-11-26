@@ -178,20 +178,20 @@ impl<'a> Parser<'a> {
                     b'/' => out.push('/'),
                     b'x' => {
                         let value = self.parse_hex(2)?;
-                        let ch = char::from_u32(value)
-                            .ok_or_else(|| anyhow!("invalid \\x escape"))?;
+                        let ch =
+                            char::from_u32(value).ok_or_else(|| anyhow!("invalid \\x escape"))?;
                         out.push(ch);
                     }
                     b'u' => {
                         let value = self.parse_hex(4)?;
-                        let ch = char::from_u32(value)
-                            .ok_or_else(|| anyhow!("invalid \\u escape"))?;
+                        let ch =
+                            char::from_u32(value).ok_or_else(|| anyhow!("invalid \\u escape"))?;
                         out.push(ch);
                     }
                     b'U' => {
                         let value = self.parse_hex(8)?;
-                        let ch = char::from_u32(value)
-                            .ok_or_else(|| anyhow!("invalid \\U escape"))?;
+                        let ch =
+                            char::from_u32(value).ok_or_else(|| anyhow!("invalid \\U escape"))?;
                         out.push(ch);
                     }
                     b'\n' => {}
@@ -257,8 +257,8 @@ impl<'a> Parser<'a> {
             let value: f64 = text
                 .parse()
                 .map_err(|_| anyhow!("invalid float {text:?}"))?;
-            let number = Number::from_f64(value)
-                .ok_or_else(|| anyhow!("non-finite float {text:?}"))?;
+            let number =
+                Number::from_f64(value).ok_or_else(|| anyhow!("non-finite float {text:?}"))?;
             Ok(Value::Number(number))
         } else {
             let value: i64 = text
@@ -366,7 +366,10 @@ mod tests {
             'event_ordering': [{'question': 'q2', 'source_chat_ids': [4, 60, 116]}]}";
         let value = parse(input).unwrap();
         assert_eq!(value["abstention"][0]["question"], "q?");
-        assert_eq!(value["event_ordering"][0]["source_chat_ids"], json!([4, 60, 116]));
+        assert_eq!(
+            value["event_ordering"][0]["source_chat_ids"],
+            json!([4, 60, 116])
+        );
     }
 
     #[test]
