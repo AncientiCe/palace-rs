@@ -1,7 +1,6 @@
 //! Tests for the Cursor hook response builders that drive automatic
 //! memory-in (recall on investigation) and memory-out (save on stop).
 
-use chrono::Utc;
 use palace::hooks::{
     normalize_input, post_tool_use_response, session_start_response, stop_response,
     user_prompt_submit_response, HookClient,
@@ -15,7 +14,7 @@ fn test_db() -> rusqlite::Connection {
 
 fn usage(tool: &str) -> UsageEvent {
     UsageEvent {
-        ts: Utc::now().to_rfc3339(),
+        ts: palace::clock::now_rfc3339(),
         session_id: "session_test".to_string(),
         project: "proj".to_string(),
         tool: tool.to_string(),
@@ -219,6 +218,157 @@ fn user_prompt_submit_injects_recall_for_the_question() {
         "the prior decision must surface: {out}"
     );
     assert!(ctx.contains("(drawer_"), "{out}");
+}
+
+/// File a mined code chunk in the `proj` wing, as `palace mine` would.
+fn mined_chunk(conn: &rusqlite::Connection, source_file: &str, content: &str) {
+    let config = palace::config::PalaceConfig::new();
+    palace::mcp_server::dispatch_tool(
+        conn,
+        &config,
+        "palace_add_drawer",
+        &json!({
+            "wing": "proj",
+            "room": "src",
+            "content": content,
+            "source_file": source_file,
+        }),
+    );
+}
+
+fn diary(conn: &rusqlite::Connection, entry: &str) {
+    let config = palace::config::PalaceConfig::new();
+    palace::mcp_server::dispatch_tool(
+        conn,
+        &config,
+        "palace_diary_write",
+        &json!({ "agent_name": "claude", "entry": entry, "project_path": "/work/proj" }),
+    );
+}
+
+const OFFLINE_PROMPT: &str = "why does the offline order fail to submit?";
+const OFFLINE_DIARY: &str = "2026-11-18 Investigated the stuck offline order at store 128: \
+    the order was never submitted because the payment injection was rejected; retry did not help.";
+
+/// Keyword-heavy code chunks that outrank the diary on their own.
+fn seed_offline_code(conn: &rusqlite::Connection) {
+    mined_chunk(
+        conn,
+        "/work/proj/src/offline/submit.ts",
+        "export function submitOfflineOrder(order) { // submit the offline order; on fail, \
+         mark the offline order as failed to submit and retry the offline order submit }",
+    );
+    mined_chunk(
+        conn,
+        "/work/proj/src/offline/queue.ts",
+        "offline order queue: submit each offline order, fail the offline order submit when \
+         the offline order submit request fails",
+    );
+    mined_chunk(
+        conn,
+        "/work/proj/src/offline/banner.tsx",
+        "OfflineOrderBanner: You have offline orders to submit. Submit offline order. \
+         Offline order failed to submit.",
+    );
+    mined_chunk(
+        conn,
+        "/work/proj/src/offline/status.ts",
+        "offline order status: submitted, failed to submit, offline order submit pending",
+    );
+}
+
+#[test]
+fn user_prompt_submit_nudges_when_a_history_question_recalls_only_code() {
+    let conn = test_db();
+    seed_offline_code(&conn);
+
+    let out = user_prompt_submit_response(&conn, &prompt(OFFLINE_PROMPT), HookClient::Claude);
+    let ctx = out["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        ctx.contains("- [proj/src]"),
+        "code is still injected: {ctx}"
+    );
+    assert!(
+        ctx.contains("No past session or decision matched"),
+        "a why-question answered only by code must be told to search: {ctx}"
+    );
+
+    // With the past session recalled, the nudge would only be noise.
+    diary(&conn, OFFLINE_DIARY);
+    let out = user_prompt_submit_response(&conn, &prompt(OFFLINE_PROMPT), HookClient::Claude);
+    let ctx = out["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        !ctx.contains("No past session or decision matched"),
+        "{ctx}"
+    );
+}
+
+#[test]
+fn user_prompt_submit_keeps_a_past_session_among_code_hits() {
+    let conn = test_db();
+    seed_offline_code(&conn);
+    diary(&conn, OFFLINE_DIARY);
+
+    let out = user_prompt_submit_response(&conn, &prompt(OFFLINE_PROMPT), HookClient::Claude);
+    let ctx = out["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        ctx.contains("store 128"),
+        "a relevant past session must not be crowded out by code chunks: {ctx}"
+    );
+    assert_eq!(
+        ctx.lines().filter(|l| l.starts_with("- [")).count(),
+        3,
+        "{ctx}"
+    );
+}
+
+#[test]
+fn user_prompt_submit_ranks_translation_files_below_code() {
+    let conn = test_db();
+    for (file, extra) in [
+        ("/work/proj/src/translations/en_US.json", "Submit Orders"),
+        (
+            "/work/proj/src/translations/de_DE.json",
+            "Bestellungen senden",
+        ),
+        ("/work/proj/src/locales/fr_FR.json", "Envoyer les commandes"),
+        ("/work/proj/package-lock.json", "offline-order-submit 1.0.0"),
+    ] {
+        mined_chunk(
+            &conn,
+            file,
+            &format!(
+                "\"offlineMode.openOrders.banner.title\": \"You have offline orders to submit.\", \
+                 \"offlineMode.submitButton\": \"Submit Orders\", \
+                 \"offlineMode.submitFailed\": \"Some offline orders could not be submitted\", {extra}"
+            ),
+        );
+    }
+    mined_chunk(
+        &conn,
+        "/work/proj/src/offline/submitOrder.ts",
+        "// Submit an offline order.\nasync function submitOfflineOrder(order) { \
+         const res = await api.post(order); if (!res.ok) throw new OfflineSubmitError(order.id) }",
+    );
+
+    let out = user_prompt_submit_response(&conn, &prompt(OFFLINE_PROMPT), HookClient::Claude);
+    let ctx = out["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or("");
+    let first = ctx
+        .lines()
+        .find(|l| l.starts_with("- ["))
+        .unwrap_or_default();
+    assert!(
+        first.contains("submitOfflineOrder"),
+        "the code that does the work must rank above translation strings: {ctx}"
+    );
 }
 
 #[test]
@@ -434,6 +584,46 @@ fn session_start_injects_recent_diary_for_project() {
     );
 }
 
+#[test]
+fn session_start_recall_finds_renamed_wing_and_differently_shaped_paths() {
+    // The repo folder is `my-folder` but its registered wing is
+    // `renamed_wing`, and the diary recorded the path in a different shape
+    // (trailing slash, not canonical) than the hook's canonical cwd.
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("my-folder");
+    std::fs::create_dir(&folder).unwrap();
+    let canonical = std::fs::canonicalize(&folder).unwrap();
+    let conn = test_db();
+    palace::store::set_wing_mined(&conn, "renamed_wing", &canonical.to_string_lossy()).unwrap();
+    remember(&conn, TOKIO_DECISION, "renamed_wing");
+
+    let raw = folder.to_string_lossy().to_string();
+    let recorded = format!("{raw}{}", std::path::MAIN_SEPARATOR);
+    let config = palace::config::PalaceConfig::new();
+    palace::mcp_server::dispatch_tool(
+        &conn,
+        &config,
+        "palace_diary_write",
+        &json!({
+            "agent_name": "claude",
+            "entry": "Traced the flaky upload test to a shared temp directory.",
+            "project_path": recorded,
+            "topic": "flaky-test"
+        }),
+    );
+
+    let ctx = claude_session_start(&conn, json!({"session_id": "abc", "cwd": raw}));
+    assert!(
+        ctx.contains("Project knowledge (wing `renamed_wing`)"),
+        "project knowledge must come from the registered wing: {ctx}"
+    );
+    assert!(ctx.contains("tokio"), "{ctx}");
+    assert!(
+        ctx.contains("flaky upload test"),
+        "diary recorded with a differently shaped path must still match: {ctx}"
+    );
+}
+
 fn add_preference(conn: &rusqlite::Connection, text: &str, chunk: usize, importance: f64) {
     palace::store::add_drawer(
         conn,
@@ -468,12 +658,9 @@ fn session_start_injects_standing_preferences_verbatim() {
     remember(&conn, TOKIO_DECISION, "proj");
 
     let ctx = claude_session_start(&conn, json!({"session_id": "abc", "cwd": "/work/proj"}));
-    assert!(
-        ctx.contains("Standing instructions (override defaults)"),
-        "{ctx}"
-    );
+    assert!(ctx.contains("Recalled preferences from Palace"), "{ctx}");
     assert!(ctx.contains(rule), "rule must be injected verbatim: {ctx}");
-    let prefs_at = ctx.find("Standing instructions").unwrap();
+    let prefs_at = ctx.find("Recalled preferences").unwrap();
     let recall_at = ctx.find("Recalled from Palace memory").unwrap();
     assert!(
         prefs_at < recall_at,
@@ -490,7 +677,7 @@ fn session_start_injects_standing_preferences_without_cwd() {
 }
 
 #[test]
-fn session_start_caps_standing_preferences_but_keeps_importance_five() {
+fn session_start_caps_standing_preferences_ranked_by_importance() {
     let conn = test_db();
     for i in 0..25 {
         add_preference(&conn, &format!("minor rule number {i:02}"), i, 3.0);
@@ -503,6 +690,112 @@ fn session_start_caps_standing_preferences_but_keeps_importance_five() {
     );
     let minor = ctx.matches("minor rule number").count();
     assert_eq!(minor, 19, "cap of 20 includes the importance-5 rule: {ctx}");
+    assert!(
+        ctx.contains("6 more standing rule(s) did not fit here"),
+        "left-out rules must be counted, not dropped silently: {ctx}"
+    );
+}
+
+#[test]
+fn session_start_cap_applies_when_every_rule_is_importance_five() {
+    // palace_remember files everything at importance 5; that must not
+    // exempt every rule from the cap.
+    let conn = test_db();
+    for i in 0..25 {
+        add_preference(&conn, &format!("remembered rule number {i:02}"), i, 5.0);
+    }
+    let ctx = claude_session_start(&conn, json!({"session_id": "abc"}));
+    assert_eq!(ctx.matches("remembered rule number").count(), 20, "{ctx}");
+    assert!(ctx.contains("5 more standing rule(s)"), "{ctx}");
+}
+
+#[test]
+fn session_start_stays_within_budget_with_many_long_rules() {
+    let conn = test_db();
+    let config = palace::config::PalaceConfig::new();
+    palace::mcp_server::dispatch_tool(
+        &conn,
+        &config,
+        "palace_diary_write",
+        &json!({
+            "agent_name": "claude",
+            "entry": "Investigated the payment_refunded DLQ and found the retry loop bug.",
+            "project_path": "/proj",
+            "topic": "dlq-investigation"
+        }),
+    );
+    let filler = "and this rule keeps going with more detail ".repeat(20);
+    for i in 0..60 {
+        add_preference(&conn, &format!("long rule {i:02}: {filler}"), i, 5.0);
+    }
+
+    let ctx = claude_session_start(&conn, json!({"session_id": "abc", "cwd": "/proj"}));
+    assert!(
+        ctx.len() <= palace::hooks::SESSION_START_BUDGET,
+        "session start must fit the budget, got {} bytes",
+        ctx.len()
+    );
+    assert!(ctx.contains("Palace Memory Protocol"), "{ctx}");
+    assert!(ctx.contains("Recalled preferences from Palace"), "{ctx}");
+    assert!(ctx.contains("long rule"), "{ctx}");
+    assert!(ctx.contains('…'), "long rules are shortened: {ctx}");
+    assert!(
+        ctx.contains("payment_refunded DLQ"),
+        "project recall still fits: {ctx}"
+    );
+    assert!(
+        ctx.contains("palace_preference_search"),
+        "left-out rules point at preference search: {ctx}"
+    );
+}
+
+#[test]
+fn session_start_leaves_out_rules_for_other_projects() {
+    let conn = test_db();
+    palace::store::set_wing_mined(&conn, "otherproj", "/work/otherproj").unwrap();
+    palace::store::set_wing_mined(&conn, "proj", "/work/proj").unwrap();
+    add_preference(
+        &conn,
+        "PREFERENCE (otherproj, 2026-11-13): use PostgreSQL only.",
+        0,
+        5.0,
+    );
+    add_preference(
+        &conn,
+        "PREFERENCE (all projects, reaffirmed in otherproj): no .md files.",
+        1,
+        5.0,
+    );
+    add_preference(
+        &conn,
+        "proj: run the full test suite before commits.",
+        2,
+        5.0,
+    );
+    add_preference(&conn, "USER RULE: never clone competitor repos.", 3, 5.0);
+
+    let ctx = claude_session_start(&conn, json!({"session_id": "abc", "cwd": "/work/proj"}));
+    assert!(!ctx.contains("use PostgreSQL only"), "{ctx}");
+    assert!(
+        ctx.contains("no .md files"),
+        "all-projects rule kept: {ctx}"
+    );
+    assert!(
+        ctx.contains("full test suite"),
+        "current project kept: {ctx}"
+    );
+    assert!(ctx.contains("never clone"), "unscoped rule kept: {ctx}");
+    assert!(
+        ctx.contains("1 rule(s) for other projects were left out"),
+        "{ctx}"
+    );
+
+    // Inside its own project the rule is injected.
+    let ctx = claude_session_start(
+        &conn,
+        json!({"session_id": "abc", "cwd": "/work/otherproj"}),
+    );
+    assert!(ctx.contains("use PostgreSQL only"), "{ctx}");
 }
 
 #[test]

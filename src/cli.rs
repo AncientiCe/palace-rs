@@ -128,6 +128,9 @@ enum Commands {
         /// Print the link without opening a browser
         #[arg(long)]
         no_open: bool,
+        /// You already posted feedback: pause the reminder without opening anything
+        #[arg(long)]
+        done: bool,
     },
     /// Show automatic MCP usage gains and estimated savings
     Gain {
@@ -190,14 +193,17 @@ enum Commands {
         #[arg(long)]
         wing: Option<String>,
     },
-    /// Migrate drawers from another SQLite palace database
+    /// Migrate data from Python MemPalace or another palace database
+    ///
+    /// Reads a Python MemPalace install (drawers, diaries, knowledge graph,
+    /// tunnels) or a palace.db file. Safe to re-run: nothing is copied twice.
     Migrate {
-        /// Source palace.db path
-        source: PathBuf,
+        /// Python MemPalace directory or palace.db path [default: ~/.mempalace]
+        source: Option<PathBuf>,
     },
     /// Register the MCP server with local AI clients
     Install {
-        /// Client to configure: cursor, codex, claude, claude-desktop, gemini, vscode, windsurf, opencode, cline, zed, goose, or all
+        /// Client to configure: cursor, codex, claude, claude-desktop, gemini, vscode, windsurf, antigravity, opencode, cline, zed, goose, or all
         #[arg(long, default_value = "all")]
         client: String,
         /// Configure all supported clients
@@ -224,7 +230,7 @@ enum Commands {
     },
     /// Remove the Palace MCP server from local AI clients
     Uninstall {
-        /// Client to configure: cursor, codex, claude, claude-desktop, gemini, vscode, windsurf, opencode, cline, zed, goose, or all
+        /// Client to configure: cursor, codex, claude, claude-desktop, gemini, vscode, windsurf, antigravity, opencode, cline, zed, goose, or all
         #[arg(long, default_value = "all")]
         client: String,
         /// Remove all supported clients
@@ -245,7 +251,7 @@ enum Commands {
     },
     /// Show MCP client configuration and palace status
     Doctor {
-        /// Client to inspect: cursor, codex, claude, claude-desktop, gemini, vscode, windsurf, opencode, cline, zed, goose, or all
+        /// Client to inspect: cursor, codex, claude, claude-desktop, gemini, vscode, windsurf, antigravity, opencode, cline, zed, goose, or all
         #[arg(long, default_value = "all")]
         client: String,
         /// Inspect all supported clients
@@ -334,6 +340,11 @@ enum Commands {
         /// Client dialect for the response (cursor, claude, or codex)
         #[arg(long, default_value = "cursor")]
         client: String,
+        /// Set by the Claude Code plugin's hooks. Without it, a Claude hook
+        /// stays silent while the plugin is enabled, so the hooks that
+        /// `palace install` wrote don't run a second time.
+        #[arg(long)]
+        plugin: bool,
     },
 }
 
@@ -536,9 +547,9 @@ pub fn run() -> Result<()> {
             let db_path = config.palace_db_path();
             if !db_path.exists() {
                 println!(
-                    "{}\n\n## L1 — No palace found. Run: palace mine <dir>",
+                    "{}\n\n## L1: No palace found. Run: palace mine <dir>",
                     std::fs::read_to_string(config.identity_path()).unwrap_or_else(|_| {
-                        "## L0 — No identity configured. Create ~/.palace/identity.txt".to_string()
+                        "## L0: No identity configured. Create ~/.palace/identity.txt".to_string()
                     })
                 );
                 return Ok(());
@@ -563,15 +574,26 @@ pub fn run() -> Result<()> {
             crate::miner::status(&conn, &db_path)?;
         }
 
-        Commands::Feedback { no_open } => {
+        Commands::Feedback { no_open, done } => {
             let db_path = config.palace_db_path();
-            let client = if db_path.exists() {
-                crate::db::open(&db_path)
-                    .ok()
-                    .and_then(|conn| crate::feedback::last_client(&conn))
+            let conn = if db_path.exists() {
+                crate::db::open(&db_path).ok()
             } else {
                 None
             };
+            // Palace can't see whether anything was posted; running this
+            // command is the stand-in for a reply. Best-effort.
+            if let Some(conn) = &conn {
+                let _ = crate::feedback::mark_replied(conn, jiff::Timestamp::now());
+            }
+            if done {
+                println!(
+                    "\n  Thanks for the feedback. The reminder is paused for {} days.\n",
+                    crate::feedback::REPLIED_QUIET_DAYS
+                );
+                return Ok(());
+            }
+            let client = conn.as_ref().and_then(crate::feedback::last_client);
             let info = crate::feedback::FeedbackInfo::current(config.profile(), client);
             let url = crate::feedback::discussion_url(&info);
             println!("\n  Share feedback as a public GitHub discussion. Nothing is sent until you post it.");
@@ -763,10 +785,17 @@ pub fn run() -> Result<()> {
         }
 
         Commands::Migrate { source } => {
+            let source = match source {
+                Some(path) => path,
+                None => directories::UserDirs::new()
+                    .map(|u| u.home_dir().join(".mempalace"))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("could not find the home directory; pass a source path")
+                    })?,
+            };
             let db_path = config.palace_db_path();
             let mut conn = crate::db::open(&db_path)?;
-            let migrated = crate::migrate::migrate_sqlite(&source, &mut conn)?;
-            println!("  Migrated {migrated} drawers.");
+            run_migrate(&source, &mut conn)?;
         }
 
         Commands::Install {
@@ -984,8 +1013,12 @@ pub fn run() -> Result<()> {
 
         Commands::Embeddings { action } => handle_embeddings(&config, action)?,
 
-        Commands::Hook { event, client } => {
-            crate::install::run_hook(&event, &client)?;
+        Commands::Hook {
+            event,
+            client,
+            plugin,
+        } => {
+            crate::install::run_hook(&event, &client, plugin)?;
         }
     }
 
@@ -1155,7 +1188,7 @@ fn handle_embeddings(config: &PalaceConfig, action: EmbeddingsAction) -> Result<
             }
             if let (Some(target), Some(coverage)) = (&status.target, &status.coverage) {
                 println!(
-                    "  Migrating to:  {target} — {}/{} vectors ({:.0}%), started {}",
+                    "  Migrating to:  {target}, {}/{} vectors ({:.0}%), started {}",
                     coverage.done(),
                     coverage.total(),
                     coverage.percent(),
@@ -1323,7 +1356,7 @@ fn handle_remote(action: RemoteAction) -> Result<()> {
             })?;
             println!("  Testing {url} ...");
             match crate::remote::probe(&url, &key) {
-                Ok(n) => println!("  OK — authenticated, {n} tool(s) available."),
+                Ok(n) => println!("  OK, authenticated, {n} tool(s) available."),
                 Err(e) => {
                     warn!("FAILED: {e}");
                     std::process::exit(1);
@@ -1406,4 +1439,60 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
         command
     };
     command.spawn().map(|_| ())
+}
+
+/// Import from a Python MemPalace install, or copy drawers from a palace.db.
+fn run_migrate(source: &std::path::Path, conn: &mut rusqlite::Connection) -> Result<()> {
+    use crate::mempalace_import::{DrawerStore, MempalaceLayout};
+
+    if let Some(layout) = MempalaceLayout::detect(source) {
+        println!("  Importing Python MemPalace data:");
+        match &layout.drawers {
+            Some(DrawerStore::Chroma(path)) => println!("    drawers    {}", path.display()),
+            Some(DrawerStore::SqliteExact(path)) => println!("    drawers    {}", path.display()),
+            None => println!("    drawers    (none found)"),
+        }
+        if let Some(path) = &layout.knowledge_graph {
+            println!("    graph      {}", path.display());
+        }
+        if let Some(path) = &layout.tunnels {
+            println!("    tunnels    {}", path.display());
+        }
+        if layout.drawers.is_some() {
+            println!("  Embedding drawers with the active model; large palaces take a while.");
+        }
+        let report = crate::mempalace_import::import(&layout, conn)?;
+        println!(
+            "  Imported {} drawers, {} diary entries, {} entities, {} facts, {} tunnels.",
+            report.drawers, report.diary_entries, report.entities, report.triples, report.tunnels
+        );
+        if report.drawers_skipped > 0 {
+            println!(
+                "  Skipped {} drawers that were empty or already present.",
+                report.drawers_skipped
+            );
+        }
+        return Ok(());
+    }
+
+    let candidates = if source.is_dir() {
+        vec![
+            source.join("palace.db"),
+            source.join("palace").join("palace.db"),
+        ]
+    } else {
+        vec![source.to_path_buf()]
+    };
+    let Some(palace_db) = candidates.into_iter().find(|path| path.is_file()) else {
+        anyhow::bail!(
+            "no Python MemPalace data or palace.db found at {}",
+            source.display()
+        );
+    };
+    let migrated = crate::migrate::migrate_sqlite(&palace_db, conn)?;
+    println!(
+        "  Migrated {migrated} drawers from {}.",
+        palace_db.display()
+    );
+    Ok(())
 }

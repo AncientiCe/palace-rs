@@ -821,7 +821,7 @@ fn run_case(
         if let Some(date) = session.date.as_deref().and_then(parse_dataset_date) {
             conn.execute(
                 "UPDATE drawers SET created_at = ?1 WHERE id = ?2",
-                rusqlite::params![date.to_rfc3339(), drawer_id],
+                rusqlite::params![crate::clock::rfc3339(date), drawer_id],
             )?;
         }
     }
@@ -850,7 +850,7 @@ fn run_case(
             .question_date
             .as_deref()
             .and_then(parse_dataset_date)
-            .unwrap_or_else(chrono::Utc::now),
+            .unwrap_or_else(jiff::Timestamp::now),
         ..RankOptions::default()
     };
     let results = hybrid_search_with(
@@ -954,19 +954,19 @@ fn run_case(
 
 /// A dataset timestamp: LongMemEval's "2023/05/20 (Sat) 02:21", RFC 3339,
 /// or a bare "2023-05-20".
-fn parse_dataset_date(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    use chrono::{NaiveDate, NaiveDateTime, TimeZone, Utc};
+fn parse_dataset_date(text: &str) -> Option<jiff::Timestamp> {
+    use jiff::civil::{Date, DateTime};
+    use jiff::tz::TimeZone;
     let text = text.trim();
-    if let Ok(date) = chrono::DateTime::parse_from_rfc3339(text) {
-        return Some(date.to_utc());
+    if let Some(at) = crate::clock::parse(text) {
+        return Some(at);
     }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y/%m/%d (%a) %H:%M") {
-        return Some(Utc.from_utc_datetime(&naive));
+    if let Ok(naive) = DateTime::strptime("%Y/%m/%d (%a) %H:%M", text) {
+        return TimeZone::UTC.to_timestamp(naive).ok();
     }
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+    Date::strptime("%Y-%m-%d", text)
         .ok()
-        .and_then(|date| date.and_hms_opt(12, 0, 0))
-        .map(|naive| Utc.from_utc_datetime(&naive))
+        .and_then(|date| TimeZone::UTC.to_timestamp(date.at(12, 0, 0, 0)).ok())
 }
 
 fn parse_beam_instance(value: &Value, line_index: usize) -> Result<BenchmarkInstance> {
@@ -1134,17 +1134,17 @@ mod tests {
 
     #[test]
     fn parses_dataset_dates() {
-        let expected = "2023-05-20T02:21:00+00:00";
+        let expected = "2023-05-20T02:21:00Z";
         for text in [
             "2023/05/20 (Sat) 02:21",
             "2023-05-20T02:21:00Z",
             " 2023/05/20 (Sat) 02:21 ",
         ] {
-            assert_eq!(parse_dataset_date(text).unwrap().to_rfc3339(), expected);
+            assert_eq!(parse_dataset_date(text).unwrap().to_string(), expected);
         }
         assert_eq!(
-            parse_dataset_date("2023-05-20").unwrap().to_rfc3339(),
-            "2023-05-20T12:00:00+00:00"
+            parse_dataset_date("2023-05-20").unwrap().to_string(),
+            "2023-05-20T12:00:00Z"
         );
         assert!(parse_dataset_date("last spring").is_none());
     }

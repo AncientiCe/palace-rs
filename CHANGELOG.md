@@ -1,10 +1,261 @@
 # Changelog
 
-All notable changes to `palace-rs` (formerly `mempalace-rs`) are documented here.
+All notable changes to `palace-rs` are documented here.
 
 This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
+
+## [0.20.12] - 2026-11-25
+
+### Changed
+
+- **Feedback hint comes sooner and returns until answered.** The feedback
+  link in `palace_session_context` now first appears after 5 MCP sessions
+  (was 10). If you don't answer, it returns after another 5 sessions, but
+  never more than once a week, and after 3 unanswered hints only once a
+  month. Running `palace feedback` counts as an answer and pauses it for 30
+  days; the new `palace feedback --done` does the same without opening the
+  page, for when you posted from the link. `PALACE_FEEDBACK_DISABLED=1`
+  still turns it off.
+
+## [0.20.11] - 2026-11-24
+
+### Changed
+
+- **Neutral wording for recalled preferences.** The session-start block now
+  reads "Recalled preferences from Palace `general/preferences`" and presents
+  the entries as preferences the user stated earlier. It no longer claims they
+  override harness or tool defaults, and the protocol text no longer says so
+  either. Rules that must always win belong in the client's own instruction
+  files (`CLAUDE.md`, `AGENTS.md`).
+
+## [0.20.10] - 2026-11-23
+
+### Added
+
+- **Antigravity.** `palace install --client antigravity` registers the MCP
+  server in `~/.gemini/config/mcp_config.json` and writes an always-on rule to
+  `~/.gemini/config/rules/palace.md`. It keeps out of `~/.gemini/GEMINI.md`,
+  which Gemini CLI owns. `--client all` includes Antigravity only when
+  `~/.gemini/config` or `~/.gemini/antigravity` exists, so a Gemini-CLI-only
+  machine is left alone. With `--scope project` it writes
+  `.agents/mcp_config.json` and `.agents/rules/palace.md`. No hooks yet.
+- **Claude Code plugin.** The repository is now a Claude Code plugin
+  marketplace: `/plugin marketplace add AncientiCe/palace-rs`, then
+  `/plugin install palace@palace-rs`. The plugin registers the `palace mcp`
+  server and the same four hooks `palace install` writes, and needs the
+  `palace` binary on `PATH`. While it is enabled, `palace install` keeps only
+  the Claude Code rule and removes its own MCP entry and hooks, `palace doctor`
+  reports Claude Code as configured by the plugin, and hooks from an earlier
+  install stay silent so each event runs once. Calls to the plugin's tools
+  (`mcp__plugin_palace_palace__*`) count as Palace use for the per-session
+  reminders.
+
+## [0.20.9] - 2026-11-23
+
+### Security
+
+- **`cookie` 0.18.3 ([RUSTSEC-2026-0594]).** `cookie` 0.18.1, pulled in by
+  `ureq` through `cookie_store`, can repeat private-cookie nonces in processes
+  that fork.
+
+[RUSTSEC-2026-0594]: https://rustsec.org/advisories/RUSTSEC-2026-0594
+
+### Fixed
+
+- **The OpenCode plugin now loads in OpenCode V2.** V2 rejected the plugin
+  written by `palace install --client opencode` because it had no default
+  export, so V2 users got the MCP tools but no automatic recall. The plugin
+  now default-exports `{ id, setup, server }`: V2 calls `setup` (prompt,
+  context, tool and idle hooks), V1 1.18.29 and newer calls `server` with the
+  same hooks as before. Each hook call now times out after 8 seconds and
+  fails open. Rerun `palace install --client opencode` to pick it up.
+
+## [0.20.8] - 2026-11-22
+
+### Fixed
+
+- **Standing rules now reach Claude Code at session start.** Claude Code saves
+  hook output over 10,000 characters to a file and injects only a short
+  preview, so with a larger `general/preferences` room the standing rules
+  never reached the agent. Session-start context now stays under 9,000 bytes:
+  each rule is shortened to 300 characters (read the full text with
+  `palace_get_drawer`), at most 20 rules are injected (rules filed with
+  `palace_remember` no longer bypass the cap), the protocol drops to a short
+  form when space is tight, and a closing line counts any rules left out and
+  points at `palace_preference_search`.
+- **Rules for other projects stay out.** A standing rule whose opening names
+  another registered project wing (for example `PREFERENCE (angel-arena, …)`)
+  is no longer injected in other repositories. Rules marked for all projects
+  are always kept.
+- **Session-start recall works for renamed wings and differently written
+  paths.** Recall looked up the wing from the folder name instead of the
+  registered wing, and matched diary project paths as exact strings, so a
+  diary recorded as `D:\Dev\x` never matched the canonical `\\?\D:\Dev\x`.
+  Paths are now compared ignoring the verbatim prefix, slash direction,
+  trailing slashes and (on Windows) case. This also fixes the project filter
+  in `palace_diary_search` and `palace_session_context`.
+
+## [0.20.7] - 2026-11-22
+
+### Changed
+
+- **Clearer MCP tool descriptions.** 21 tools (the knowledge-graph, tunnel and
+  graph tools, `palace_gain`, `palace_recall_check`, `palace_conflicts`,
+  `palace_get_drawer`, `palace_update_drawer`, `palace_diary_read`,
+  `palace_list_agents`, `palace_hook_settings` and
+  `palace_memories_filed_away`) now say when to use them instead of their
+  neighbours, what they return or change, and what each parameter means.
+- **Dependencies updated.** `jiff` 1.0, `rusqlite` 0.43, `reqwest` 0.13,
+  `toml_edit` 0.25 and `directories` 6, plus routine patch updates. No
+  behaviour change.
+
+## [0.20.6] - 2026-11-22
+
+### Security
+
+- **`url` 2.5.9 ([RUSTSEC-2026-0592]).** `url` 2.5.8 overflows the stack in
+  `Url::origin()` on nested `blob:` URLs.
+
+[RUSTSEC-2026-0592]: https://rustsec.org/advisories/RUSTSEC-2026-0592
+
+### Fixed
+
+- **The Windows installer replaces a palace that is running.** Agents keep
+  `palace mcp` running, and Windows locks a running `palace.exe`, so
+  `install.ps1` failed to copy the new one. It now moves the running binary
+  aside as `palace.old-<time>.exe` and copies the new one in; running agents
+  keep the old version until they restart, and the next install deletes the
+  moved-aside binaries nothing runs any more.
+- **`install.sh` replaces a running palace too.** It copied over the binary,
+  which fails on Linux ("Text file busy") and can crash a running palace on
+  macOS. It now copies next to it and renames over it.
+- **`PALACE_VERSION` takes `0.20.5` as well as `v0.20.5`.** Both installers
+  built the download URL from the value as given, so a version without the
+  `v` of the release tag got a 404.
+
+## [0.20.5] - 2026-11-20
+
+### Added
+
+- **`palace migrate` imports Python MemPalace.** With no argument it reads
+  `~/.mempalace`; it also takes the palace directory or a database file. It
+  copies drawers from ChromaDB (`chroma.sqlite3`) or the `sqlite_exact`
+  backend, keeping `filed_at`, importance and metadata, moves diary entries
+  into `wing_diary__<agent>`, and copies the knowledge graph (expired facts
+  included) and `tunnels.json`. Drawers are embedded again with the active
+  model, and re-running copies nothing twice. Python is not needed. The
+  README's migration section moved to `docs/migrating.md`.
+
+### Fixed
+
+- **Keyword matches rank with their real cosine.** Search computes every
+  drawer's cosine, but kept only the closest `max(4 × results, 20)`. A
+  keyword match outside those drawers ranked as if its cosine were 0 and
+  lost most of its score. It now keeps its real cosine. The scan reads
+  drawer ids and vectors only and fetches text just for the closest
+  drawers, so a search holds less text than before. On a 12,497-drawer
+  palace, 200 known-item probes at 5 results moved from R@1/R@5 0.345/0.545
+  to 0.430/0.675, and median search time from 208 to 180 ms. The coding-agent
+  eval with vectors loses one near-tie (R@1 0.922 to 0.902); LongMemEval is
+  unchanged, since its runner already ranks every drawer.
+- **`RankOptions` has two new fields**, `vector_depth` (how many drawers join
+  the candidates by cosine; `None` keeps the default) and
+  `keyword_match_cosine` (on by default). Code that builds `RankOptions`
+  field by field needs `..RankOptions::default()`.
+- **`palace gain` no longer files most desktop-app calls under `global`.**
+  The Claude desktop app starts `palace mcp` in `/`, and a server started
+  from the home directory took the user name as its project, so their calls
+  showed up as `global` or as your user name. Each call is now attributed
+  from its own arguments first: an explicit `project_path`, else the folder
+  of the mined wing it filters on. The server's own project also checks
+  `CLAUDE_PROJECT_DIR`, and the home directory counts as no project. Calls
+  that name no project stay under `global`. Usage recorded before this
+  change keeps its old label.
+
+## [0.20.4] - 2026-11-19
+
+### Added
+
+- **`palace gain` reports what the prompt hook injected.** A new `Prompt
+  recall` line counts the prompts the hook searched for and splits them by
+  whether recall included a past session or decision, only project files, or
+  nothing. The JSON report has the same counts under `prompt_recall`. These
+  hook events are kept out of tool calls, sessions and latency.
+
+### Changed
+
+- **Auto-recall keeps a past session among code hits.** The prompt and
+  investigation hooks inject the top 3 memories, and in a mined project
+  keyword-heavy code chunks often filled all three, pushing out the diary
+  entry or decision that records the earlier investigation. When none of
+  the three is a recorded memory (diary, `palace_remember`, or a drawer
+  without a source file), the best relevant one now takes the last slot.
+- **Auto-recall ranks translation and lock files lower.** String tables,
+  locale files, lockfiles, snapshots, fixtures and minified bundles repeat a
+  project's vocabulary and win keyword matches without explaining anything.
+  The hooks now keep 0.85 of their score when ranking what to inject, so the
+  code that does the work comes first. Search itself is unchanged.
+- **The prompt hook nudges history questions that recall only code.** The
+  "search before answering" nudge used to fire only when recall found
+  nothing, so a "why does X fail" question that recalled three code chunks
+  got no hint that a past session might exist. When recall finds only
+  project files for a history question, the hook now adds a line telling
+  the agent to call `palace_search` and `palace_diary_search` first. "why
+  does", "why is", "went wrong" and "again" now count as history phrasing.
+
+### Fixed
+
+- **"database is locked" while another palace process is writing.** With a
+  `palace mine` running, `palace mcp`, the hooks and a second `palace mine`
+  or `mine-convos` failed at startup with `backfilling wings registry:
+  database is locked`. Opening an up-to-date palace now takes no write lock,
+  the wings backfill no longer stops a palace from opening, `mine-convos`
+  embeds before it opens its write transaction, and the miners wait for the
+  lock instead of failing. The wait is 10 seconds by default; set
+  `PALACE_BUSY_TIMEOUT_MS` to change it. When the wait runs out, the error
+  names the cause: another palace process holds the database.
+
+## [0.20.3] - 2026-11-18
+
+### Fixed
+
+- **Linux release binaries run on older glibc again.** The x86_64 Linux
+  build moved from `ubuntu-latest` to `ubuntu-24.04` and links with GCC 14,
+  so the binary needs glibc 2.39 or newer instead of 2.43. It failed to
+  start on Debian 13 (glibc 2.41) with "version `GLIBC_2.43' not found".
+
+### Changed
+
+- **No em or en dashes in user-facing text.** CLI output, error messages,
+  `palace wake-up` layer headings, MCP tool descriptions and results, hook
+  context, and the memory protocol rule now use commas, colons or full stops
+  instead. For example, `palace remote test` prints `OK, authenticated, N
+  tool(s) available.` and a bad API key reports `HTTP 401 Unauthorized. Check
+  the API key (palace remote set).` The rule text changed, so run
+  `palace install` again to refresh it in your agents' rule files.
+
+## [0.20.2] - 2026-11-17
+
+### Changed
+
+- **`chrono` is replaced by `jiff`.** `chrono` is unmaintained
+  (RUSTSEC-2026-0543) and failed the dependency audit. Stored timestamps keep
+  the exact text form they had, so existing palaces need no migration.
+  **Breaking for library users:** `RankOptions::now`, `TimeTarget::start` and
+  `end`, `time_targets`, `time_match` and `feedback::take_due_prompt` take
+  `jiff::Timestamp` where they took `chrono::DateTime<Utc>`. The new
+  `palace::clock` module holds the timestamp helpers.
+
+## [0.20.1] - 2026-11-17
+
+### Fixed
+
+- **`palace install` resolves the Claude Desktop config from the home
+  directory on Windows**, like the other clients, instead of from `%APPDATA%`.
+  An install against a custom home no longer touches the real config.
+- **Security: `rustix` updated to 1.1.6** for RUSTSEC-2026-0486.
 
 ### Changed
 

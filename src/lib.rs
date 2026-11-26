@@ -63,6 +63,7 @@ pub mod backend;
 pub mod backends;
 #[cfg(feature = "benchmarks")]
 pub mod benchmarks;
+pub mod clock;
 pub mod closet;
 pub mod config;
 pub mod convo_miner;
@@ -86,6 +87,7 @@ pub mod knowledge_graph;
 pub mod layers;
 pub mod manifest_entities;
 pub mod mcp_server;
+pub mod mempalace_import;
 pub mod migrate;
 pub mod miner;
 pub mod normalize;

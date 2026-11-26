@@ -8,13 +8,15 @@
 //! right session. All writes are best-effort; callers ignore errors.
 
 use anyhow::{Context, Result};
-use chrono::{Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::usage::SAVE_TOOLS;
 
 /// MCP tool-name prefix under which agents expose Palace's tools.
 const PALACE_TOOL_PREFIX: &str = "mcp__palace__";
+/// Claude Code names a plugin's MCP tools `mcp__plugin_<plugin>_<server>__<tool>`,
+/// so the Palace plugin's tools arrive under this prefix.
+const PALACE_PLUGIN_TOOL_PREFIX: &str = "mcp__plugin_palace_palace__";
 /// Cursor reports MCP calls as `MCP:<tool>` with no server name.
 const CURSOR_MCP_PREFIX: &str = "MCP:";
 /// Sessions untouched for this long are pruned.
@@ -31,17 +33,20 @@ pub struct SessionActivity {
 
 /// The Palace tool name behind an agent's MCP tool name, if it is one.
 pub fn palace_tool(tool_name: &str) -> Option<&str> {
-    tool_name.strip_prefix(PALACE_TOOL_PREFIX).or_else(|| {
-        tool_name
-            .strip_prefix(CURSOR_MCP_PREFIX)
-            .filter(|tool| tool.starts_with("palace_"))
-    })
+    tool_name
+        .strip_prefix(PALACE_TOOL_PREFIX)
+        .or_else(|| tool_name.strip_prefix(PALACE_PLUGIN_TOOL_PREFIX))
+        .or_else(|| {
+            tool_name
+                .strip_prefix(CURSOR_MCP_PREFIX)
+                .filter(|tool| tool.starts_with("palace_"))
+        })
 }
 
 /// Record a submitted prompt, pruning long-idle sessions.
 pub fn record_prompt(conn: &Connection, session_id: &str, cwd: &str) -> Result<()> {
     upsert(conn, session_id, cwd, 1, 0, false, false)?;
-    let cutoff = (Utc::now() - ChronoDuration::days(RETENTION_DAYS)).to_rfc3339();
+    let cutoff = crate::clock::ago_rfc3339(crate::clock::days(RETENTION_DAYS));
     conn.execute(
         "DELETE FROM hook_sessions WHERE updated_at < ?1",
         params![cutoff],
@@ -103,7 +108,7 @@ fn upsert(
             tool_calls,
             palace_used,
             saved,
-            Utc::now().to_rfc3339()
+            crate::clock::now_rfc3339()
         ],
     )
     .context("recording hook session activity")?;

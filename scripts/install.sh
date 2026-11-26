@@ -57,7 +57,11 @@ if [ "$version_override" = "local" ]; then
   archive="$local_archive"
 else
   if [ -n "$version_override" ]; then
-    tag="$version_override"
+    # Release tags start with "v"; accept "0.20.5" as well as "v0.20.5".
+    case "$version_override" in
+      v*) tag="$version_override" ;;
+      *) tag="v$version_override" ;;
+    esac
   else
     tag="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
   fi
@@ -77,8 +81,12 @@ if [ -z "$binary" ]; then
   echo "Archive did not contain a palace binary" >&2
   exit 1
 fi
-cp "$binary" "$install_dir/palace"
-chmod +x "$install_dir/palace"
+# Copy next to the target, then rename over it. A running palace (an agent's
+# MCP server) keeps its old file: cp onto a running binary fails on Linux
+# ("Text file busy") and can crash it on macOS.
+cp "$binary" "$install_dir/palace.new.$$"
+chmod +x "$install_dir/palace.new.$$"
+mv -f "$install_dir/palace.new.$$" "$install_dir/palace"
 
 
 case ":$PATH:" in

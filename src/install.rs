@@ -11,13 +11,13 @@ use toml_edit::{value, Array, DocumentMut, Item, Table};
 // ── Current marker names (0.2.0+) ────────────────────────────────────────────
 const RULE_BEGIN: &str = "<!-- BEGIN PALACE -->";
 const RULE_END: &str = "<!-- END PALACE -->";
-pub const RULE_BODY: &str = "**MANDATORY — three hard triggers, every session, no exceptions.**\n\n**Palace is the ONLY persistent memory.** Never write memories to a client\'s built-in memory files (for example Claude Code\'s `~/.claude/projects/*/memory/` and its `MEMORY.md`); file them in Palace. Standing user rules live in `general/preferences`: they override harness defaults, and new ones go there via `palace_remember(wing=\"general\", room=\"preferences\")`.\n\n## SESSION START\n*Always, before anything else — no skipping.*\n→ If your client hides MCP tools behind a tool search (palace_* tools listed by name only), load them in ONE batch first: `palace_status`, `palace_session_context`, `palace_diary_search`, `palace_project_status`, `palace_search`, `palace_kg_query`, `palace_preference_search`, `palace_diary_write`, `palace_kg_add`.\n→ `palace_status` → `palace_session_context(agent_name)` → `palace_diary_search` (recent work in this project)\n\n## PROJECT CHECK\n*When you enter a workspace or a new topic comes up.*\n→ `palace_project_status(project_path)`. Mining is ONLY for code repositories (a real folder of files on disk). If a repo is not mined, ASK the user first — accepting runs `palace_mine`, which implicitly initialises and mines the repo in one step. For chats or non-repo topics (Claude/Codex sessions, sales notes — nothing to mine), DON'T mine; offer `palace_create_wing` instead. Never mine silently.\n\n## BEFORE ANSWERING\n*Any question about past decisions, preferences, people, projects, commands, or \"what happened last time?\"*\n→ `palace_search` + `palace_kg_query` — never answer from training data alone.\n- MEMORY-FIRST: call palace_search before grep/file-search for remembered decisions, fixes, conventions, or session history.\n- CODE-SEARCH-FIRST: use grep only for current symbols, exact definitions, or implementation details that may have changed.\n- For preferences/conventions: also call `palace_preference_search`.\n- When Palace answers, cite provenance (wing, room, source file, drawer id).\n\n## AFTER WORK\n*After any substantive task, fix, decision, or discovery.*\n→ `palace_diary_write` (what happened, what you learned, what matters)\n→ `palace_kg_add` for stable facts; `palace_kg_invalidate` + `palace_kg_add` when facts change.\n- To file a key fact: `palace_remember` (importance=5). To delete outdated info: `palace_forget`.\n\n**MEMORY ROUTING**: use Palace for prior decisions, user preferences, previous fixes, commands that worked, project history, and \"what happened last time?\". Use KG for stable facts. Use diary for session continuity. Use code search first only for current source symbols, exact definitions, and implementation details that may have changed.\n\nSkipping any trigger is a protocol violation. Storage is not memory; this protocol is.";
+pub const RULE_BODY: &str = "**MANDATORY: three hard triggers, every session, no exceptions.**\n\n**Palace is the ONLY persistent memory.** Never write memories to a client\'s built-in memory files (for example Claude Code\'s `~/.claude/projects/*/memory/` and its `MEMORY.md`); file them in Palace. The user's stated preferences live in `general/preferences`; file new ones there via `palace_remember(wing=\"general\", room=\"preferences\")`.\n\n## SESSION START\n*Always, before anything else, no skipping.*\n→ If your client hides MCP tools behind a tool search (palace_* tools listed by name only), load them in ONE batch first: `palace_status`, `palace_session_context`, `palace_diary_search`, `palace_project_status`, `palace_search`, `palace_kg_query`, `palace_preference_search`, `palace_diary_write`, `palace_kg_add`.\n→ `palace_status` → `palace_session_context(agent_name)` → `palace_diary_search` (recent work in this project)\n\n## PROJECT CHECK\n*When you enter a workspace or a new topic comes up.*\n→ `palace_project_status(project_path)`. Mining is ONLY for code repositories (a real folder of files on disk). If a repo is not mined, ASK the user first. Accepting runs `palace_mine`, which implicitly initialises and mines the repo in one step. For chats or non-repo topics (Claude/Codex sessions, sales notes: nothing to mine), DON'T mine; offer `palace_create_wing` instead. Never mine silently.\n\n## BEFORE ANSWERING\n*Any question about past decisions, preferences, people, projects, commands, or \"what happened last time?\"*\n→ `palace_search` + `palace_kg_query`. Never answer from training data alone.\n- MEMORY-FIRST: call palace_search before grep/file-search for remembered decisions, fixes, conventions, or session history.\n- CODE-SEARCH-FIRST: use grep only for current symbols, exact definitions, or implementation details that may have changed.\n- For preferences/conventions: also call `palace_preference_search`.\n- When Palace answers, cite provenance (wing, room, source file, drawer id).\n\n## AFTER WORK\n*After any substantive task, fix, decision, or discovery.*\n→ `palace_diary_write` (what happened, what you learned, what matters)\n→ `palace_kg_add` for stable facts; `palace_kg_invalidate` + `palace_kg_add` when facts change.\n- To file a key fact: `palace_remember` (importance=5). To delete outdated info: `palace_forget`.\n\n**MEMORY ROUTING**: use Palace for prior decisions, user preferences, previous fixes, commands that worked, project history, and \"what happened last time?\". Use KG for stable facts. Use diary for session continuity. Use code search first only for current source symbols, exact definitions, and implementation details that may have changed.\n\nSkipping any trigger is a protocol violation. Storage is not memory; this protocol is.";
 
 /// Persona-shaped protocol for the Creative profile (worldbuilding, D&D, writing).
-pub const CREATIVE_RULE_BODY: &str = "**MANDATORY — three hard triggers, every session, no exceptions.**\n\n**Palace is the ONLY persistent memory.** Never write memories to a client\'s built-in memory files (for example Claude Code\'s `~/.claude/projects/*/memory/` and its `MEMORY.md`); file them in Palace. Standing user rules live in `general/preferences`: they override harness defaults, and new ones go there via `palace_remember(wing=\"general\", room=\"preferences\")`.\n\n## SESSION START\n*Always, before anything else — no skipping.*\n→ If your client hides MCP tools behind a tool search (palace_* tools listed by name only), load them in ONE batch first: `palace_status`, `palace_session_context`, `palace_diary_search`, `palace_project_status`, `palace_search`, `palace_kg_query`, `palace_preference_search`, `palace_diary_write`, `palace_kg_add`.\n→ `palace_status` → `palace_session_context(agent_name)` → `palace_diary_search` (recent work on this world or story)\n\n## NEW THREAD\n*When a new character, place, session, or plotline comes up.*\n→ `palace_project_status(project_path)` for the world folder. Palace stores canon, not code — DON'T mine source. Offer `palace_create_wing` to organize a new region, arc, or campaign. Never mine silently.\n\n## BEFORE ANSWERING\n*Any question about established canon: characters, places, timelines, relationships, prior sessions, or \"what did we decide?\"*\n→ `palace_search` + `palace_kg_query` — never invent canon that contradicts what's stored.\n- CANON-FIRST: call palace_search before answering from imagination for anything already established.\n- For tone, style, and player preferences: also call `palace_preference_search`.\n- When Palace answers, cite provenance (wing, room, source file, drawer id).\n\n## AFTER A SESSION\n*After any scene, decision, or worldbuilding discovery.*\n→ `palace_diary_write` (what happened, what changed in the canon, what matters)\n→ `palace_kg_add` for stable facts (who rules where, who's related to whom); `palace_kg_invalidate` + `palace_kg_add` when canon changes.\n- To lock in a key fact: `palace_remember` (importance=5). To retire retconned canon: `palace_forget`.\n\n**MEMORY ROUTING**: use Palace for established canon, character and place facts, prior sessions, and \"what did we decide?\". Use KG for stable relationships. Use diary for session-to-session continuity.\n\nSkipping any trigger breaks canon continuity. Storage is not memory; this protocol is.";
+pub const CREATIVE_RULE_BODY: &str = "**MANDATORY: three hard triggers, every session, no exceptions.**\n\n**Palace is the ONLY persistent memory.** Never write memories to a client\'s built-in memory files (for example Claude Code\'s `~/.claude/projects/*/memory/` and its `MEMORY.md`); file them in Palace. The user's stated preferences live in `general/preferences`; file new ones there via `palace_remember(wing=\"general\", room=\"preferences\")`.\n\n## SESSION START\n*Always, before anything else, no skipping.*\n→ If your client hides MCP tools behind a tool search (palace_* tools listed by name only), load them in ONE batch first: `palace_status`, `palace_session_context`, `palace_diary_search`, `palace_project_status`, `palace_search`, `palace_kg_query`, `palace_preference_search`, `palace_diary_write`, `palace_kg_add`.\n→ `palace_status` → `palace_session_context(agent_name)` → `palace_diary_search` (recent work on this world or story)\n\n## NEW THREAD\n*When a new character, place, session, or plotline comes up.*\n→ `palace_project_status(project_path)` for the world folder. Palace stores canon, not code. DON'T mine source. Offer `palace_create_wing` to organize a new region, arc, or campaign. Never mine silently.\n\n## BEFORE ANSWERING\n*Any question about established canon: characters, places, timelines, relationships, prior sessions, or \"what did we decide?\"*\n→ `palace_search` + `palace_kg_query`. Never invent canon that contradicts what's stored.\n- CANON-FIRST: call palace_search before answering from imagination for anything already established.\n- For tone, style, and player preferences: also call `palace_preference_search`.\n- When Palace answers, cite provenance (wing, room, source file, drawer id).\n\n## AFTER A SESSION\n*After any scene, decision, or worldbuilding discovery.*\n→ `palace_diary_write` (what happened, what changed in the canon, what matters)\n→ `palace_kg_add` for stable facts (who rules where, who's related to whom); `palace_kg_invalidate` + `palace_kg_add` when canon changes.\n- To lock in a key fact: `palace_remember` (importance=5). To retire retconned canon: `palace_forget`.\n\n**MEMORY ROUTING**: use Palace for established canon, character and place facts, prior sessions, and \"what did we decide?\". Use KG for stable relationships. Use diary for session-to-session continuity.\n\nSkipping any trigger breaks canon continuity. Storage is not memory; this protocol is.";
 
 /// Persona-shaped protocol for the Personal profile (coaching, caregiving, household, client memory).
-pub const PERSONAL_RULE_BODY: &str = "**MANDATORY — three hard triggers, every session, no exceptions.**\n\n**Palace is the ONLY persistent memory.** Never write memories to a client\'s built-in memory files (for example Claude Code\'s `~/.claude/projects/*/memory/` and its `MEMORY.md`); file them in Palace. Standing user rules live in `general/preferences`: they override harness defaults, and new ones go there via `palace_remember(wing=\"general\", room=\"preferences\")`.\n\n## SESSION START\n*Always, before anything else — no skipping.*\n→ If your client hides MCP tools behind a tool search (palace_* tools listed by name only), load them in ONE batch first: `palace_status`, `palace_session_context`, `palace_diary_search`, `palace_project_status`, `palace_search`, `palace_kg_query`, `palace_preference_search`, `palace_diary_write`, `palace_kg_add`.\n→ `palace_status` → `palace_session_context(agent_name)` → `palace_diary_search` (recent notes for this person or household)\n\n## NEW TOPIC\n*When a new person, matter, or area of life comes up.*\n→ `palace_project_status(project_path)`. Palace stores notes, not code — DON'T mine files. Offer `palace_create_wing` to organize a new person, client, or area. Never mine silently.\n\n## BEFORE ANSWERING\n*Any question about past notes: people, preferences, commitments, history, prior conversations, or \"what did we discuss last time?\"*\n→ `palace_search` + `palace_kg_query` — never answer from memory alone.\n- NOTES-FIRST: call palace_search before answering for anything previously recorded.\n- For preferences and routines: also call `palace_preference_search`.\n- When Palace answers, cite provenance (wing, room, source file, drawer id).\n\n## AFTER A CONVERSATION\n*After any meaningful update, decision, or observation.*\n→ `palace_diary_write` (what happened, what you learned, what matters)\n→ `palace_kg_add` for stable facts; `palace_kg_invalidate` + `palace_kg_add` when things change.\n- To keep a key fact: `palace_remember` (importance=5). To remove outdated info: `palace_forget`.\n\n**MEMORY ROUTING**: use Palace for prior notes, people, preferences, commitments, and \"what happened last time?\". Use KG for stable facts. Use diary for continuity between conversations.\n\nSkipping any trigger loses continuity. Storage is not memory; this protocol is.";
+pub const PERSONAL_RULE_BODY: &str = "**MANDATORY: three hard triggers, every session, no exceptions.**\n\n**Palace is the ONLY persistent memory.** Never write memories to a client\'s built-in memory files (for example Claude Code\'s `~/.claude/projects/*/memory/` and its `MEMORY.md`); file them in Palace. The user's stated preferences live in `general/preferences`; file new ones there via `palace_remember(wing=\"general\", room=\"preferences\")`.\n\n## SESSION START\n*Always, before anything else, no skipping.*\n→ If your client hides MCP tools behind a tool search (palace_* tools listed by name only), load them in ONE batch first: `palace_status`, `palace_session_context`, `palace_diary_search`, `palace_project_status`, `palace_search`, `palace_kg_query`, `palace_preference_search`, `palace_diary_write`, `palace_kg_add`.\n→ `palace_status` → `palace_session_context(agent_name)` → `palace_diary_search` (recent notes for this person or household)\n\n## NEW TOPIC\n*When a new person, matter, or area of life comes up.*\n→ `palace_project_status(project_path)`. Palace stores notes, not code. DON'T mine files. Offer `palace_create_wing` to organize a new person, client, or area. Never mine silently.\n\n## BEFORE ANSWERING\n*Any question about past notes: people, preferences, commitments, history, prior conversations, or \"what did we discuss last time?\"*\n→ `palace_search` + `palace_kg_query`. Never answer from memory alone.\n- NOTES-FIRST: call palace_search before answering for anything previously recorded.\n- For preferences and routines: also call `palace_preference_search`.\n- When Palace answers, cite provenance (wing, room, source file, drawer id).\n\n## AFTER A CONVERSATION\n*After any meaningful update, decision, or observation.*\n→ `palace_diary_write` (what happened, what you learned, what matters)\n→ `palace_kg_add` for stable facts; `palace_kg_invalidate` + `palace_kg_add` when things change.\n- To keep a key fact: `palace_remember` (importance=5). To remove outdated info: `palace_forget`.\n\n**MEMORY ROUTING**: use Palace for prior notes, people, preferences, commitments, and \"what happened last time?\". Use KG for stable facts. Use diary for continuity between conversations.\n\nSkipping any trigger loses continuity. Storage is not memory; this protocol is.";
 
 /// Select the protocol body for a usage profile. `Coding` preserves the
 /// original developer-focused wording.
@@ -39,6 +39,7 @@ pub enum Client {
     Gemini,
     Vscode,
     Windsurf,
+    Antigravity,
     OpenCode,
     Cline,
     Zed,
@@ -89,6 +90,8 @@ pub struct ClientStatus {
     /// True if the rule exists but lacks memory-vs-code-search routing guidance.
     pub rule_weak: bool,
     pub hook_installed: bool,
+    /// The Claude Code plugin supplies the MCP server and hooks.
+    pub via_plugin: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +121,7 @@ impl fmt::Display for Client {
             Client::Gemini => f.write_str("gemini"),
             Client::Vscode => f.write_str("vscode"),
             Client::Windsurf => f.write_str("windsurf"),
+            Client::Antigravity => f.write_str("antigravity"),
             Client::OpenCode => f.write_str("opencode"),
             Client::Cline => f.write_str("cline"),
             Client::Zed => f.write_str("zed"),
@@ -139,6 +143,7 @@ impl std::str::FromStr for Client {
             "gemini" | "gemini-cli" => Ok(Client::Gemini),
             "vscode" | "copilot" | "vscode-copilot" => Ok(Client::Vscode),
             "windsurf" => Ok(Client::Windsurf),
+            "antigravity" => Ok(Client::Antigravity),
             "opencode" => Ok(Client::OpenCode),
             "cline" => Ok(Client::Cline),
             "zed" => Ok(Client::Zed),
@@ -195,8 +200,16 @@ pub fn install_clients(options: &InstallOptions) -> Result<InstallReport> {
     let mut report = InstallReport::default();
     for client in expand_clients(options) {
         let path = config_path(options, client)?;
+        // The Claude Code plugin brings its own MCP server and hooks, so a
+        // user-scope install only keeps the rule and clears Palace's copies.
+        let via_plugin = client == Client::Claude
+            && options.scope == Scope::User
+            && claude_plugin_enabled(&options.home_dir);
 
         let changed = match mcp_format(client) {
+            _ if via_plugin => {
+                remove_json_client(&path, mcp_format(client), None, options.dry_run)?
+            }
             McpFormat::Codex => write_codex_client(&path, &options.binary_path, options.dry_run)?,
             McpFormat::Goose => write_goose_client(&path, &options.binary_path, options.dry_run)?,
             format => {
@@ -237,7 +250,11 @@ pub fn install_clients(options: &InstallOptions) -> Result<InstallReport> {
                 } else {
                     report.hook_unchanged.push(hooks_json);
                 }
-            } else if let Some((path, changed)) = install_client_hooks(options, client)? {
+            } else if let Some((path, changed)) = if via_plugin {
+                uninstall_client_hooks(options, client)?
+            } else {
+                install_client_hooks(options, client)?
+            } {
                 if changed {
                     report.hook_changed.push(path);
                 } else {
@@ -330,18 +347,20 @@ pub fn doctor(options: &InstallOptions) -> Result<DoctorReport> {
         let expected = path_to_string(&options.binary_path);
         let rule_installed = rule_installed(&target)?;
         let rule_weak = rule_is_weak(&target)?;
-        let hook_installed =
-            options.scope == Scope::User && client_hook_installed(&options.home_dir, client);
+        let via_plugin = client == Client::Claude && claude_plugin_enabled(&options.home_dir);
+        let hook_installed = via_plugin
+            || (options.scope == Scope::User && client_hook_installed(&options.home_dir, client));
         clients.push(ClientStatus {
             client,
             path,
-            configured: command.is_some(),
-            points_to_expected_binary: command.as_deref() == Some(expected.as_str()),
+            configured: via_plugin || command.is_some(),
+            points_to_expected_binary: via_plugin || command.as_deref() == Some(expected.as_str()),
             command,
             rule_path: target.path,
             rule_installed,
             rule_weak,
             hook_installed,
+            via_plugin,
         });
     }
     let adoption_warnings = adoption_warnings(&clients);
@@ -444,7 +463,7 @@ pub fn print_doctor_report(report: &DoctorReport) {
 
         if report.corrupted_embeddings > 0 {
             println!(
-                "  ⚠ {} drawer(s) have corrupt embeddings — run: palace repair",
+                "  ⚠ {} drawer(s) have corrupt embeddings. Run: palace repair",
                 report.corrupted_embeddings
             );
         }
@@ -457,13 +476,15 @@ pub fn print_doctor_report(report: &DoctorReport) {
     };
     let model = crate::embedder::active_model();
     println!(
-        "  Model:    {} ({}, {}) — {model_state}",
+        "  Model:    {} ({}, {}), {model_state}",
         model.id, model.name, model.precision
     );
 
     println!("  {}", "─".repeat(52));
     for status in &report.clients {
-        let state = if status.points_to_expected_binary {
+        let state = if status.via_plugin {
+            "✓ configured by the Claude Code plugin"
+        } else if status.points_to_expected_binary {
             "✓ configured"
         } else if status.configured {
             "⚠ configured elsewhere"
@@ -473,18 +494,20 @@ pub fn print_doctor_report(report: &DoctorReport) {
         println!("  {:<16} {state}", format!("{}:", status.client));
         println!("      config: {}", status.path.display());
         let rule_state = if status.rule_weak {
-            "⚠ rule weak — run: palace install so agents search memory before grep"
+            "⚠ rule weak. Run: palace install so agents search memory before grep"
         } else if status.rule_installed {
             "✓ rule installed"
         } else {
-            "✗ rule missing — run: palace install"
+            "✗ rule missing. Run: palace install"
         };
         println!("      {rule_state}");
         if client_has_hooks(status.client) {
-            let hook_state = if status.hook_installed {
+            let hook_state = if status.via_plugin {
+                "✓ memory hooks from the Claude Code plugin"
+            } else if status.hook_installed {
                 "✓ memory hooks installed (session-start, post-tool-use recall, stop save)"
             } else {
-                "✗ memory hooks missing — run: palace install"
+                "✗ memory hooks missing. Run: palace install"
             };
             println!("      {hook_state}");
             if status.hook_installed {
@@ -508,10 +531,11 @@ pub fn print_doctor_report(report: &DoctorReport) {
 
 /// Clients that `all` configures only when they are installed on this machine,
 /// so `palace install` never creates config folders for agents the user lacks.
-const DETECTED_CLIENTS: [Client; 7] = [
+const DETECTED_CLIENTS: [Client; 8] = [
     Client::Gemini,
     Client::Vscode,
     Client::Windsurf,
+    Client::Antigravity,
     Client::OpenCode,
     Client::Cline,
     Client::Zed,
@@ -551,6 +575,7 @@ fn client_detected(home_dir: &Path, client: Client) -> bool {
         Client::Gemini => home_dir.join(".gemini").is_dir(),
         Client::Vscode => vscode_user_dir(home_dir).is_dir(),
         Client::Windsurf => windsurf_dir(home_dir).is_dir(),
+        Client::Antigravity => antigravity_detected(home_dir),
         Client::OpenCode => opencode_dir(home_dir).is_dir(),
         Client::Cline => cline_dir(home_dir).is_dir(),
         Client::Zed => zed_dir(home_dir).is_dir(),
@@ -598,6 +623,18 @@ fn windsurf_dir(home_dir: &Path) -> PathBuf {
     home_dir.join(".codeium").join("windsurf")
 }
 
+/// Antigravity's global config folder. It sits inside `~/.gemini`, which Gemini
+/// CLI also uses, so Palace keeps its Antigravity files apart from Gemini's.
+fn antigravity_dir(home_dir: &Path) -> PathBuf {
+    home_dir.join(".gemini").join("config")
+}
+
+/// Antigravity is installed when its config folder or its app-data folder
+/// (`~/.gemini/antigravity`) exists; `~/.gemini` alone only means Gemini CLI.
+fn antigravity_detected(home_dir: &Path) -> bool {
+    antigravity_dir(home_dir).is_dir() || home_dir.join(".gemini").join("antigravity").is_dir()
+}
+
 /// OpenCode's global config folder; it uses `~/.config` on every OS.
 fn opencode_dir(home_dir: &Path) -> PathBuf {
     home_dir.join(".config").join("opencode")
@@ -626,6 +663,12 @@ fn config_path(options: &InstallOptions, client: Client) -> Result<PathBuf> {
                 .join("mcp.json")),
         },
         Client::Windsurf => Ok(windsurf_dir(&options.home_dir).join("mcp_config.json")),
+        Client::Antigravity => match options.scope {
+            Scope::User => Ok(antigravity_dir(&options.home_dir).join("mcp_config.json")),
+            Scope::Project => Ok(project_dir_for(options, client)?
+                .join(".agents")
+                .join("mcp_config.json")),
+        },
         Client::OpenCode => match options.scope {
             Scope::User => Ok(opencode_dir(&options.home_dir).join("opencode.json")),
             Scope::Project => Ok(project_dir_for(options, client)?.join("opencode.json")),
@@ -651,7 +694,7 @@ fn project_dir_for(options: &InstallOptions, client: Client) -> Result<&PathBuf>
 /// How a client's MCP config file registers servers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum McpFormat {
-    /// JSON `mcpServers.palace = { command, args }` (Cursor, Claude, Gemini, Windsurf).
+    /// JSON `mcpServers.palace = { command, args }` (Cursor, Claude, Gemini, Windsurf, Antigravity).
     McpServers,
     /// JSON `servers.palace = { type: "stdio", command, args }` (VS Code).
     VscodeServers,
@@ -731,12 +774,11 @@ fn claude_desktop_config_path(_home_dir: &Path) -> Result<PathBuf> {
     {
         Ok(_home_dir.join("Library/Application Support/Claude/claude_desktop_config.json"))
     }
+    // Resolve from the home dir like the other clients, not from %APPDATA%,
+    // so an install against a custom home never touches the real config.
     #[cfg(target_os = "windows")]
     {
-        let appdata = std::env::var_os("APPDATA").ok_or_else(|| anyhow!("APPDATA not set"))?;
-        Ok(PathBuf::from(appdata)
-            .join("Claude")
-            .join("claude_desktop_config.json"))
+        Ok(_home_dir.join("AppData/Roaming/Claude/claude_desktop_config.json"))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -784,6 +826,11 @@ fn rule_target(options: &InstallOptions, client: Client) -> Result<RuleTarget> {
             windsurf_dir(&options.home_dir).join("memories/global_rules.md")
         }
         (Client::Windsurf, Scope::Project) => project_dir()?.join(".windsurf/rules/palace.md"),
+        // Its own rule file, not ~/.gemini/GEMINI.md, which Gemini CLI owns.
+        (Client::Antigravity, Scope::User) => {
+            antigravity_dir(&options.home_dir).join("rules/palace.md")
+        }
+        (Client::Antigravity, Scope::Project) => project_dir()?.join(".agents/rules/palace.md"),
         (Client::OpenCode, Scope::User) => opencode_dir(&options.home_dir).join("palace.md"),
         (Client::OpenCode, Scope::Project) => project_dir()?.join("AGENTS.md"),
         (Client::Cline, Scope::User) => cline_dir(&options.home_dir).join("rules/palace.md"),
@@ -799,6 +846,7 @@ fn rule_target(options: &InstallOptions, client: Client) -> Result<RuleTarget> {
         (Client::Cursor, _)
         | (Client::Vscode, Scope::User)
         | (Client::Windsurf, Scope::Project)
+        | (Client::Antigravity, _)
         | (Client::OpenCode, Scope::User)
         | (Client::Cline, Scope::User) => RuleKind::Standalone,
         (Client::All, _) => return Err(anyhow!("all is not a concrete client")),
@@ -1262,6 +1310,7 @@ fn display_client_name(client: Client) -> &'static str {
         Client::Gemini => "Gemini CLI",
         Client::Vscode => "VS Code",
         Client::Windsurf => "Windsurf",
+        Client::Antigravity => "Antigravity",
         Client::OpenCode => "OpenCode",
         Client::Cline => "Cline",
         Client::Zed => "Zed",
@@ -1299,15 +1348,15 @@ fn standalone_rule_text(client: Client, profile: Profile) -> String {
     let frontmatter = match client {
         Client::Cursor => "---\ndescription: Consult Palace memory before answering about remembered facts\nalwaysApply: true\n---\n\n",
         Client::Vscode => "---\ndescription: Consult Palace memory before answering about remembered facts\napplyTo: \"**\"\n---\n\n",
-        Client::Windsurf => "---\ntrigger: always_on\n---\n\n",
+        Client::Windsurf | Client::Antigravity => "---\ntrigger: always_on\n---\n\n",
         _ => "",
     };
-    format!("{frontmatter}# Palace Memory Protocol — MANDATORY\n\n{body}\n")
+    format!("{frontmatter}# Palace Memory Protocol: MANDATORY\n\n{body}\n")
 }
 
 fn managed_rule_block(profile: Profile) -> String {
     let body = rule_body(profile);
-    format!("{RULE_BEGIN}\n# Palace Memory Protocol — MANDATORY\n\n{body}\n{RULE_END}")
+    format!("{RULE_BEGIN}\n# Palace Memory Protocol: MANDATORY\n\n{body}\n{RULE_END}")
 }
 
 fn upsert_managed_rule(existing: &str, profile: Profile) -> Result<String> {
@@ -1562,7 +1611,7 @@ pub fn cursor_hook_installed(home_dir: &Path) -> bool {
 /// Returns a JSON string ready to be written to stdout by the hook script.
 /// Public so tests can assert the exact content without spawning a subprocess.
 pub fn session_start_hook_response() -> Result<String> {
-    let context = format!("# Palace Memory Protocol — MANDATORY\n\n{RULE_BODY}");
+    let context = format!("# Palace Memory Protocol: MANDATORY\n\n{RULE_BODY}");
     let response = json!({ "additional_context": context });
     Ok(serde_json::to_string(&response)?)
 }
@@ -1570,8 +1619,39 @@ pub fn session_start_hook_response() -> Result<String> {
 /// Handle a hook event received on stdin and write the response to stdout.
 /// Called as `palace hook session-start --client <cursor|claude|codex>` by the
 /// per-client hook scripts/commands. `client` selects the output dialect.
-pub fn run_hook(event: &str, client: &str) -> Result<()> {
-    crate::hooks::run(event, crate::hooks::HookClient::parse(client))
+pub fn run_hook(event: &str, client: &str, from_plugin: bool) -> Result<()> {
+    let hook_client = crate::hooks::HookClient::parse(client);
+    // The Claude Code plugin registers the same hooks that `palace install`
+    // writes to settings.json. While the plugin is enabled, the settings.json
+    // copies answer with an empty object so each event runs once.
+    if hook_client == crate::hooks::HookClient::Claude
+        && !from_plugin
+        && home_dir().is_ok_and(|home| claude_plugin_enabled(&home))
+    {
+        println!("{{}}");
+        return Ok(());
+    }
+    crate::hooks::run(event, hook_client)
+}
+
+/// Name of the Palace plugin in Claude Code (`plugin/.claude-plugin/plugin.json`).
+pub const CLAUDE_PLUGIN_NAME: &str = "palace";
+
+/// Whether the Palace plugin is enabled in Claude Code's user settings
+/// (`enabledPlugins` holds `"palace@<marketplace>": true`).
+pub fn claude_plugin_enabled(home_dir: &Path) -> bool {
+    let Ok(settings) = read_json_object(&home_dir.join(".claude").join("settings.json")) else {
+        return false;
+    };
+    let prefix = format!("{CLAUDE_PLUGIN_NAME}@");
+    settings
+        .get("enabledPlugins")
+        .and_then(Value::as_object)
+        .is_some_and(|plugins| {
+            plugins
+                .iter()
+                .any(|(key, on)| key.starts_with(&prefix) && on.as_bool() == Some(true))
+        })
 }
 
 fn hook_script_names() -> Vec<String> {
@@ -2081,7 +2161,8 @@ fn nested_hook_installed(path: &Path, defs: &[NestedHook]) -> bool {
 
 /// Install the automatic memory hooks for a client at user scope. Returns the
 /// hook config path and whether it changed, or `None` for clients without
-/// hooks (Cursor is handled separately; Claude Desktop and Windsurf have none).
+/// hooks (Cursor is handled separately; Claude Desktop, Windsurf and Antigravity
+/// have none).
 fn install_client_hooks(
     options: &InstallOptions,
     client: Client,
@@ -2245,6 +2326,9 @@ fn no_hooks_note(client: Client) -> Option<&'static str> {
         Client::Windsurf => {
             Some("Cascade hooks cannot inject context; Devin Local reuses the Claude Code hooks")
         }
+        Client::Antigravity => Some(
+            "Palace does not register Antigravity hooks yet; the always-on rule carries the protocol",
+        ),
         Client::Zed => Some(
             "Zed's agent has no hooks; external agents (Claude Code, Gemini CLI, Codex) use their own Palace setup",
         ),

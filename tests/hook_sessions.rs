@@ -69,6 +69,15 @@ fn palace_tool_strips_the_mcp_prefix() {
 }
 
 #[test]
+fn palace_tool_recognises_the_claude_plugin_naming() {
+    assert_eq!(
+        palace_tool("mcp__plugin_palace_palace__palace_diary_write"),
+        Some("palace_diary_write")
+    );
+    assert_eq!(palace_tool("mcp__plugin_other_palace__palace_search"), None);
+}
+
+#[test]
 fn palace_tool_recognises_cursor_mcp_naming() {
     assert_eq!(palace_tool("MCP:palace_search"), Some("palace_search"));
     assert_eq!(
@@ -265,7 +274,7 @@ fn stop_silent_for_trivial_session_even_if_others_engaged() {
     // Another session searched Palace and saved nothing; that must not leak.
     record_tool(&conn, "other", "/work/x", "mcp__palace__palace_search").unwrap();
     let mut event = palace::usage::UsageEvent {
-        ts: chrono::Utc::now().to_rfc3339(),
+        ts: palace::clock::now_rfc3339(),
         session_id: "mcp".into(),
         project: "x".into(),
         tool: "palace_search".into(),

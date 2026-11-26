@@ -1,7 +1,7 @@
 //! Hybrid retrieval: BM25 keyword scoring plus optional vector similarity.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 
@@ -39,11 +39,11 @@ const MINED_DISCOUNT: f64 = 0.12;
 
 /// Compute an exponential recency bonus based on `filed_at` (RFC 3339 string).
 /// Returns a value in [0, RECENCY_WEIGHT].
-fn recency_boost(filed_at: &str, now: DateTime<Utc>) -> f64 {
-    let Ok(ts) = DateTime::parse_from_rfc3339(filed_at) else {
+fn recency_boost(filed_at: &str, now: Timestamp) -> f64 {
+    let Some(ts) = crate::clock::parse(filed_at) else {
         return 0.0;
     };
-    let age_days = (now - ts.to_utc()).num_days().max(0) as f64;
+    let age_days = (now.duration_since(ts).as_secs() / 86_400).max(0) as f64;
     RECENCY_WEIGHT * (-RECENCY_LAMBDA * age_days).exp()
 }
 
@@ -53,10 +53,10 @@ fn date_boost(targets: &[TimeTarget], created_at: &str) -> f64 {
     if targets.is_empty() {
         return 0.0;
     }
-    let Ok(ts) = DateTime::parse_from_rfc3339(created_at) else {
+    let Some(ts) = crate::clock::parse(created_at) else {
         return 0.0;
     };
-    DATE_WEIGHT * crate::time_query::time_match(targets, ts.to_utc())
+    DATE_WEIGHT * crate::time_query::time_match(targets, ts)
 }
 
 /// How a search is ranked, beyond the query and the model.
@@ -64,7 +64,7 @@ fn date_boost(targets: &[TimeTarget], created_at: &str) -> f64 {
 pub struct RankOptions {
     /// When the query is asked. Recency and relative time phrases ("last
     /// week") count back from here.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     /// Share of the best other matching drawer from the same source added to
     /// each drawer's score; 0 ranks every drawer on its own.
     pub source_weight: f64,
@@ -74,15 +74,23 @@ pub struct RankOptions {
     /// What a drawer keeps of its score for each higher-ranked drawer from
     /// the same source; 1 lets one source fill the results.
     pub source_decay: f64,
+    /// How many of the closest drawers by cosine join the candidates; `None`
+    /// takes four times the results asked for, at least 20.
+    pub vector_depth: Option<usize>,
+    /// Give keyword matches outside those drawers their real cosine instead
+    /// of 0. Every drawer's cosine is computed anyway; this keeps it.
+    pub keyword_match_cosine: bool,
 }
 
 impl Default for RankOptions {
     fn default() -> Self {
         Self {
-            now: Utc::now(),
+            now: Timestamp::now(),
             source_weight: SOURCE_WEIGHT,
             mined_discount: MINED_DISCOUNT,
             source_decay: SOURCE_DECAY,
+            vector_depth: None,
+            keyword_match_cosine: true,
         }
     }
 }
@@ -170,15 +178,36 @@ pub fn hybrid_search_with(
         &sanitized_query
     };
     let mut by_id: HashMap<String, HybridResult> = HashMap::new();
+    // Every drawer's cosine, kept only for `keyword_match_cosine`.
+    let mut cosines: HashMap<String, f64> = HashMap::new();
 
     if let Some(vec) = query_vec {
-        for result in vector_search_in(
-            conn,
-            vec,
-            source,
-            filter,
-            n_results.saturating_mul(4).max(20),
-        )? {
+        let depth = options
+            .vector_depth
+            .unwrap_or_else(|| n_results.saturating_mul(4).max(20));
+        let closest = if options.keyword_match_cosine {
+            let scores = crate::store::vector_scores_in(conn, vec, source, filter)?;
+            let mut closest = Vec::new();
+            for (id, sim) in scores.iter().take(depth) {
+                if let Some(drawer) = get_drawer(conn, id)? {
+                    closest.push(SearchResult {
+                        id: drawer.id,
+                        text: drawer.content,
+                        wing: drawer.wing,
+                        room: drawer.room,
+                        source_file: drawer.source_file,
+                        created_at: drawer.created_at,
+                        filed_at: drawer.filed_at,
+                        similarity: round_similarity(*sim),
+                    });
+                }
+            }
+            cosines = scores.into_iter().collect();
+            closest
+        } else {
+            vector_search_in(conn, vec, source, filter, depth)?
+        };
+        for result in closest {
             by_id.insert(
                 result.id.clone(),
                 HybridResult {
@@ -202,6 +231,11 @@ pub fn hybrid_search_with(
         if let Some(existing) = by_id.get_mut(&drawer_id) {
             existing.bm25 = score;
         } else if let Some(drawer) = get_drawer(conn, &drawer_id)? {
+            let similarity = cosines
+                .get(&drawer_id)
+                .copied()
+                .map(round_similarity)
+                .unwrap_or(0.0);
             by_id.insert(
                 drawer_id,
                 HybridResult {
@@ -213,7 +247,7 @@ pub fn hybrid_search_with(
                         source_file: drawer.source_file,
                         created_at: drawer.created_at,
                         filed_at: drawer.filed_at,
-                        similarity: 0.0,
+                        similarity,
                     },
                     cosine: 0.0,
                     bm25: score,
@@ -280,6 +314,11 @@ pub fn hybrid_search_with(
     }
     results.truncate(n_results);
     Ok(results)
+}
+
+/// Cosine rounded the way vector search reports it.
+fn round_similarity(sim: f64) -> f64 {
+    (sim * 1000.0).round() / 1000.0
 }
 
 /// True when `source_file` is a project file the miner read: one it recorded,

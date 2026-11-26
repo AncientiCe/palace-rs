@@ -10,7 +10,8 @@
   <img alt="Rust 1.82+" src="https://img.shields.io/badge/rust-1.82%2B-orange?logo=rust">
   <a href="https://registry.modelcontextprotocol.io"><img alt="Listed in the MCP registry" src="https://img.shields.io/badge/MCP-registry-8250df"></a>
   <a href="https://mcpservers.org/servers/ancientice/palace-rs"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
-  <img alt="Works with Claude Code, Codex, Cursor, Gemini CLI, VS Code, OpenCode, Cline, Zed, Goose, Windsurf and Claude Desktop" src="https://img.shields.io/badge/works%20with-11%20AI%20agents-8A2BE2">
+  <a href="https://glama.ai/mcp/servers/AncientiCe/palace-rs"><img alt="palace-rs MCP server on Glama" src="https://glama.ai/mcp/servers/AncientiCe/palace-rs/badges/score.svg"></a>
+  <img alt="Works with Claude Code, Codex, Cursor, Gemini CLI, VS Code, OpenCode, Cline, Zed, Goose, Windsurf, Antigravity and Claude Desktop" src="https://img.shields.io/badge/works%20with-12%20AI%20agents-8A2BE2">
 </p>
 
 <p align="center">
@@ -32,7 +33,7 @@
 ---
 
 Palace gives Claude Code, Codex, Cursor, Gemini CLI, VS Code, OpenCode,
-Cline, Zed, Goose, Windsurf, and Claude Desktop a memory that
+Cline, Zed, Goose, Windsurf, Antigravity, and Claude Desktop a memory that
 lasts between sessions. It stores what happened verbatim, recalls it
 automatically when it's relevant, and cites where each answer came from.
 
@@ -42,6 +43,11 @@ Agent:  [palace_search → wing my_api, room decisions, filed 2026-09-03]
         You dropped Redis because the deploy target had no persistent volume.
         The benchmark you ran is in the same drawer.
 ```
+
+**Using Palace? Tell me.** One line in
+[Show and tell](https://github.com/AncientiCe/palace-rs/discussions/categories/show-and-tell)
+about which agents you use it with and what it remembers for you helps more
+than a star. Prefer email? Write to contact@palacememory.com.
 
 ---
 
@@ -91,6 +97,8 @@ irm https://raw.githubusercontent.com/AncientiCe/palace-rs/main/scripts/install.
 
 The scripts download the matching GitHub Release binary, verify its SHA-256
 checksum, and install it. To upgrade later, run the same command again.
+The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+);
+on an older system, build from source.
 
 **Homebrew (macOS Apple Silicon / Linux)**
 
@@ -109,6 +117,22 @@ brew update && brew upgrade palace
 When a release changes the memory protocol rule (the CHANGELOG says so), run
 `palace install` again afterwards so your agents get the new rule text.
 
+**Claude Code plugin.** After installing the binary with one of the methods
+above, Claude Code users can add Palace as a plugin instead of running
+`palace install --client claude`:
+
+```
+/plugin marketplace add AncientiCe/palace-rs
+/plugin install palace@palace-rs
+```
+
+The plugin brings the MCP server and the memory hooks, and calls `palace` from
+your `PATH`. It can't write `~/.claude/CLAUDE.md`, so run `palace install` too
+if you want the always-on rule. While the plugin is enabled, `palace install`
+writes only the rule and removes its own Claude Code MCP entry and hooks, so
+nothing runs twice. Hooks left in `settings.json` by an earlier install stay
+silent while the plugin is on.
+
 **MCP registry / MCPB bundle.** Palace is listed in the official
 [MCP registry](https://registry.modelcontextprotocol.io) as
 `io.github.ancientice/palace-rs`. Each release also ships a `palace-<version>.mcpb`
@@ -124,7 +148,7 @@ cargo build --release   # binary at target/release/palace
 
 | Platform | Status |
 |---|---|
-| Linux x86_64 | Supported |
+| Linux x86_64 | Supported (glibc 2.39 or newer) |
 | macOS Apple Silicon | Supported |
 | Windows x86_64 | Supported |
 | macOS Intel | Not supported (no ONNX Runtime build) |
@@ -319,7 +343,7 @@ behind tool search.
 ## 🔌 Supported clients
 
 `palace install` configures every supported client by default
-(`--client all`). Gemini CLI, VS Code, Windsurf, OpenCode, Cline, Zed and
+(`--client all`). Gemini CLI, VS Code, Windsurf, Antigravity, OpenCode, Cline, Zed and
 Goose are included only when their config folder exists, so Palace never sets up an agent you don't
 have. Use `--client <name>` to configure one explicitly.
 
@@ -335,6 +359,7 @@ have. Use `--client <name>` to configure one explicitly.
 | Zed | `zed` | Zed `settings.json` (`context_servers`) | Zed's global `AGENTS.md` | None. Zed's agent has no hooks; external agents in Zed use their own Palace setup. |
 | Goose | `goose` | Goose `config.yaml` (`extensions`) | Goose `.goosehints` | `~/.agents/plugins/palace` (save nudge only; Goose hooks can't inject context; needs `sh` on Windows) |
 | Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/memories/global_rules.md` | None. Cascade hooks can't inject context. Devin Local reuses the Claude Code hooks. |
+| Antigravity | `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/rules/palace.md` (always on; `~/.gemini/GEMINI.md` is left to Gemini CLI) | None yet. The always-on rule carries the protocol. |
 | Claude Desktop | `claude-desktop` | `claude_desktop_config.json` | `~/.claude/CLAUDE.md` | None. Use the [MCP prompts](#mcp-prompts) instead. |
 
 Rule files are written as a managed block. Your existing content is kept.
@@ -349,9 +374,10 @@ palace uninstall                                     # undo everything
 
 With `--scope project`, rules go to `<project>/CLAUDE.md`, `<project>/AGENTS.md`
 (Codex, OpenCode, Cline, Zed and Goose), `<project>/GEMINI.md`, `<project>/.github/copilot-instructions.md`,
-`<project>/.windsurf/rules/palace.md`, and `<project>/.cursor/rules/palace.mdc`.
-Cursor, VS Code and OpenCode also get a project MCP config
-(`.cursor/mcp.json`, `.vscode/mcp.json`, `opencode.json`).
+`<project>/.windsurf/rules/palace.md`, `<project>/.agents/rules/palace.md`
+(Antigravity), and `<project>/.cursor/rules/palace.mdc`.
+Cursor, VS Code, Antigravity and OpenCode also get a project MCP config
+(`.cursor/mcp.json`, `.vscode/mcp.json`, `.agents/mcp_config.json`, `opencode.json`).
 
 <details>
 <summary>Manual MCP config</summary>
@@ -426,6 +452,17 @@ palace remote status    # mode, endpoint, masked key
 palace local            # back to the local palace
 ```
 
+<p align="center">
+  <a href="docs/images/palace-handoff-demo.mp4">
+    <img src="docs/images/palace-handoff-demo.gif" alt="90-second shared-memory handoff: Dev B asks what was already ruled out on this ticket, and Palace answers with the source" width="100%">
+  </a>
+</p>
+
+Try this with one teammate and one ticket. Give both agents access to the
+same investigation on your own infrastructure. The team trial includes 10
+seats for 60 days, with no credit card:
+[Start the team trial](https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=team_trial_14d).
+
 ---
 
 ## 🧰 CLI reference
@@ -440,7 +477,7 @@ Run `palace <command> --help` for every flag.
 | `palace uninstall` | Remove them again |
 | `palace doctor` | Check the binary, database, MCP configs, and rules |
 | `palace seed-adoption-facts` | Seed knowledge-graph facts that make agent recall measurable |
-| `palace feedback` | Open a pre-filled public GitHub discussion to share feedback (`--no-open` prints the link) |
+| `palace feedback` | Open a pre-filled public GitHub discussion to share feedback (`--no-open` prints the link, `--done` pauses the reminder after you posted) |
 
 **Adding memory**
 
@@ -474,7 +511,7 @@ Run `palace <command> --help` for every flag.
 | `palace repair` | Re-embed drawers that are missing vectors |
 | `palace upgrade-embeddings` | Re-embed everything with the active model (`--refresh-preferences` for preference spans) |
 | `palace embeddings …` | List, estimate, migrate to, verify, cut over to, or roll back [embedding models](#embedding-models) |
-| `palace migrate <db>` | Copy drawers from another palace database |
+| `palace migrate [path]` | Import Python MemPalace (default `~/.mempalace`) or another palace database ([migrating](docs/migrating.md)) |
 | `palace compress` | Compress drawers to the AAAK dialect |
 
 **Servers**
@@ -539,7 +576,12 @@ palace gain - last 30d (my_project)
   Diary recalls      : 8
   Repeat Qs avoided  : 19
   p95 latency        : 41 ms
+  Prompt recall      : 230 prompts (96 with past sessions or decisions, 71 code only, 63 nothing found)
 ```
+
+`Prompt recall` counts what the prompt hook injected, apart from MCP tool
+calls. Many "code only" or "nothing found" prompts mean agents work without
+the earlier sessions in front of them.
 
 Usage metadata stays in your local `palace.db`. Set `PALACE_GAIN_DISABLED=1`
 to turn recording off.
@@ -655,9 +697,10 @@ Settings load in this order: environment variables, then
 | `PALACE_ENTITY_LANGUAGES` | `en` | Comma-separated languages for entity detection |
 | `PALACE_GAIN_DISABLED` | off | `1` turns off usage recording |
 | `PALACE_FEEDBACK_DISABLED` | off | `1` stops the feedback-link hint in `palace_session_context` |
-| `PALACE_PROJECT` | auto | Project name used for gain attribution |
+| `PALACE_PROJECT` | auto | Project name used for gain attribution when a call names no `project_path` or project wing |
 | `PALACE_SOURCE_DIR` | `~/Desktop/transcripts` | Default source for `palace split` |
 | `PALACE_MINE_TRACE` | off | `1` prints per-stage mining timings |
+| `PALACE_BUSY_TIMEOUT_MS` | `10000` | How long to wait, in milliseconds, for another palace process that is writing to the database. `0` turns waiting off (fail at once); it does not mean "no limit" |
 | `PALACE_MCP_MODE` | `local` | `local` or `remote` |
 | `PALACE_EMBEDDING_MODEL` | `minilm-l6-v2-q8` | Embedding model for new palaces (see [embedding models](#embedding-models)) |
 | `PALACE_EMBEDDING_LATENCY_BUDGET_MS` | 2x current p95 | Query-latency budget for `palace embeddings verify` |
@@ -830,13 +873,17 @@ convention question account for the difference.
   Face, and to your own Palace Server if you turn on remote mode.
 - **No telemetry.** `palace gain` statistics are written to your local
   database only.
-- **Feedback is something you post, never something Palace sends.** After 10
-  MCP sessions, and then at most every 30 days, `palace_session_context`
-  includes a link your agent may mention once. The link opens a public
+- **Feedback is something you post, never something Palace sends.** After 5
+  MCP sessions, `palace_session_context` includes a link your agent may
+  mention once, after its current task. The link opens a public
   [GitHub discussion](https://github.com/AncientiCe/palace-rs/discussions/categories/feedback)
   pre-filled with your Palace version, OS, client name, and profile. You can
   edit it before posting, or ignore it. `palace feedback` opens the same page.
-  Set `PALACE_FEEDBACK_DISABLED=1` to never see the hint.
+  Palace can't see whether you posted, so running `palace feedback` (or
+  `palace feedback --done` once you have) pauses the hint for 30 days.
+  Otherwise it returns after another 5 sessions, at most once a week, and
+  after 3 unanswered hints at most once a month. Set
+  `PALACE_FEEDBACK_DISABLED=1` to never see the hint.
 - **Back up** with `palace export`, or copy `palace.db`.
 - **Delete** a single memory with `palace_forget`, or everything by removing
   `~/.palace`.
@@ -977,21 +1024,9 @@ it. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and
 
 ## 🚚 Coming from another memory tool
 
-Palace does not import another tool's store. Many keep summaries,
-extracted "facts", or compressed text rather than what was actually said,
-and Palace keeps text verbatim. Mine the originals instead, and every drawer
-cites the file it came from:
-
-```bash
-palace init ~/my-project --yes --auto-mine   # your code and docs
-palace split --source ~/Desktop/transcripts  # only for concatenated Claude Code transcripts
-palace mine-convos ~/Desktop/transcripts     # Claude Code, Codex, Claude.ai, ChatGPT, Slack exports
-palace status
-```
-
-Once your history is in Palace, remove the old tool's MCP server and hooks
-from your agent so the two don't compete. `palace install` sets up Palace's
-own.
+Python MemPalace imports in one command, `palace migrate`: drawers, diaries,
+the knowledge graph and tunnels. For other tools, mine the originals. See
+[docs/migrating.md](docs/migrating.md).
 
 ---
 

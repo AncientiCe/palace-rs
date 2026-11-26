@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::config::PalaceConfig;
+use crate::usage::PromptRecall;
 
 /// The agent client a hook is running for. Determines the output dialect:
 /// Cursor and OpenCode use flat keys (`additional_context`, `followup_message`),
@@ -185,13 +186,13 @@ const SAVE_WINDOW_MINUTES: i64 = 360;
 
 /// The save-nudge instruction shared by every client's `stop` hook.
 const SAVE_NUDGE: &str = "Before finishing: you investigated using Palace memory this session but \
-    recorded nothing. Save it so the next agent benefits — call palace_diary_write with what you \
+    recorded nothing. Save it so the next agent benefits: call palace_diary_write with what you \
     investigated and decided, and palace_kg_add for any durable facts or decisions (use \
     palace_kg_invalidate first if a fact changed). Then stop.";
 
 /// The nudge for a session that did real work without consulting Palace.
 const UNUSED_NUDGE: &str = "Before finishing: this session did real work but did not use Palace \
-    memory at all. Record it so the next agent benefits — call palace_diary_write with what you \
+    memory at all. Record it so the next agent benefits: call palace_diary_write with what you \
     did and decided, and palace_kg_add for any durable facts. Then stop.";
 
 /// A session with at least this many prompts counts as real work.
@@ -199,36 +200,72 @@ const BUSY_SESSION_PROMPTS: i64 = 2;
 /// A session with at least this many tracked tool calls counts as real work.
 const BUSY_SESSION_TOOL_CALLS: i64 = 3;
 
+/// Upper bound (bytes) on the context injected at session start. Claude Code
+/// saves hook output over 10,000 characters to a file and injects only a short
+/// preview, so anything past the limit never reaches the agent. Bytes are never
+/// fewer than characters, so measuring bytes stays safely under that limit.
+pub const SESSION_START_BUDGET: usize = 9_000;
+
+const PROTOCOL_HEADING: &str = "# Palace Memory Protocol: MANDATORY";
+
+/// The protocol in brief, used when the full text does not fit the budget.
+/// The full text also reaches the agent through the MCP server instructions
+/// and the rule file `palace install` writes.
+const SHORT_PROTOCOL: &str = "**Palace is the ONLY persistent memory.** Never write memories to a \
+    client's built-in memory files; file them in Palace. SESSION START: `palace_status` → \
+    `palace_session_context(agent_name)` → `palace_diary_search`. BEFORE ANSWERING questions \
+    about past decisions, preferences or history: `palace_search` + `palace_kg_query`. AFTER \
+    WORK: `palace_diary_write`, plus `palace_kg_add` for stable facts. The full protocol is in \
+    the palace MCP server instructions.";
+
 /// Build the session-start response: inject the protocol AND — when a palace DB
-/// is available — the user's standing rules (`general/preferences`, verbatim)
-/// plus real warm-start recall (recent diary + project knowledge for the
-/// session's cwd) so memory is in context deterministically, without the
-/// agent having to call any palace tool. Cursor additionally exports
-/// `PALACE_SESSION_ID` so later hooks can correlate the session; Claude/Codex
-/// use the `hookSpecificOutput` shape instead. Fail-open: a missing/empty DB
-/// just yields the protocol text alone.
+/// is available — the user's standing rules (`general/preferences`) plus real
+/// warm-start recall (recent diary + project knowledge for the session's cwd)
+/// so memory is in context deterministically, without the agent having to call
+/// any palace tool. Cursor additionally exports `PALACE_SESSION_ID` so later
+/// hooks can correlate the session; Claude/Codex use the `hookSpecificOutput`
+/// shape instead. Fail-open: a missing/empty DB just yields the protocol text.
+///
+/// The whole context stays within [`SESSION_START_BUDGET`]. Space goes first to
+/// the short protocol and the (already bounded) project recall, then to the
+/// standing rules; the full protocol replaces the short one only if it still
+/// fits, since the agent also gets it from the MCP server instructions.
 pub fn session_start_response(
     conn: Option<&Connection>,
     input: &Value,
     client: HookClient,
 ) -> Result<String> {
-    let mut context = format!(
-        "# Palace Memory Protocol — MANDATORY\n\n{}",
-        crate::install::RULE_BODY
-    );
+    let full_protocol = format!("{PROTOCOL_HEADING}\n\n{}", crate::install::RULE_BODY);
+    let short_protocol = format!("{PROTOCOL_HEADING}\n\n{SHORT_PROTOCOL}");
+    let mut sections: Vec<String> = Vec::new();
+    let mut remaining = SESSION_START_BUDGET.saturating_sub(short_protocol.len());
     if let Some(conn) = conn {
-        // Standing rules apply to every project and client, so they go first and
-        // do not depend on the cwd.
-        if let Some(preferences) = standing_preferences(conn) {
-            context.push_str("\n\n");
-            context.push_str(&preferences);
+        let cwd = cwd(input);
+        let recall = session_start_recall(conn, cwd).filter(|recall| recall.len() + 2 <= remaining);
+        let recall_len = recall.as_ref().map_or(0, |recall| recall.len() + 2);
+        let scope = ProjectScope::new(conn, cwd);
+        // Standing rules go first in the output; they get whatever the protocol
+        // and recall leave.
+        if let Some(preferences) =
+            standing_preferences(conn, &scope, remaining.saturating_sub(recall_len + 2))
+        {
+            remaining = remaining.saturating_sub(preferences.len() + 2);
+            sections.push(preferences);
         }
-        let cwd = input.get("cwd").and_then(Value::as_str).unwrap_or("");
-        if let Some(recall) = session_start_recall(conn, cwd) {
-            context.push_str("\n\n");
-            context.push_str(&recall);
+        if let Some(recall) = recall {
+            remaining = remaining.saturating_sub(recall_len);
+            sections.push(recall);
         }
     }
+    let protocol = if full_protocol.len() <= remaining + short_protocol.len() {
+        full_protocol
+    } else {
+        short_protocol
+    };
+    let context = std::iter::once(protocol)
+        .chain(sections)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let mut response = client.context_output(HookEvent::SessionStart, context);
     if client == HookClient::Cursor {
         if let Some(session_id) = input.get("session_id").and_then(Value::as_str) {
@@ -275,12 +312,21 @@ const MEMORY_INTENT_TERMS: &[&str] = &[
     "prefer",
     "history",
     "what happened",
+    "why does",
+    "why is",
+    "went wrong",
+    "again",
 ];
 
 /// The nudge injected when a history question found nothing in auto-recall.
 const PROMPT_SEARCH_NUDGE: &str = "Palace memory: this question looks like it depends on prior \
     decisions or history, and auto-recall found nothing close. Call palace_search (and \
     palace_kg_query for stable facts) before answering from the code or from training data.";
+
+/// Added under recalled code when a history question matched no recorded memory.
+const CODE_ONLY_NUDGE: &str = "No past session or decision matched, only project files. This \
+    question looks like it depends on history, so call palace_search (and palace_diary_search \
+    with all_agents=true) before investigating from scratch.";
 
 /// Reminder injected into prompts until the session calls any Palace tool.
 const PALACE_REMINDER: &str = "Palace not consulted yet this session. Load the palace tools if \
@@ -347,19 +393,38 @@ fn palace_reminder(conn: &Connection, input: &Value, client: HookClient) -> Opti
 /// Recall block (or search nudge) for a substantive prompt, or `None` when
 /// the prompt is unrelated to anything remembered.
 fn prompt_context(conn: &Connection, input: &Value, prompt: &str) -> Option<String> {
-    let lines = recall_lines(conn, prompt, cwd(input));
-    if !lines.is_empty() {
-        return Some(format!(
-            "Palace memory relevant to this request (check it before answering; cite the drawer \
-             id if you rely on it):\n{}",
-            lines.join("\n")
-        ));
+    let recall = recall_lines(conn, prompt, cwd(input));
+    if let Some(session_id) = session_id(input) {
+        let kind = if recall.lines.is_empty() {
+            PromptRecall::Empty
+        } else if recall.has_recorded {
+            PromptRecall::Memory
+        } else {
+            PromptRecall::CodeOnly
+        };
+        let _ = crate::usage::record_prompt_recall(
+            conn,
+            session_id,
+            cwd(input),
+            kind,
+            recall.lines.len(),
+        );
     }
     let lower = prompt.to_lowercase();
-    MEMORY_INTENT_TERMS
-        .iter()
-        .any(|term| lower.contains(term))
-        .then(|| PROMPT_SEARCH_NUDGE.to_string())
+    let history_question = MEMORY_INTENT_TERMS.iter().any(|term| lower.contains(term));
+    if recall.lines.is_empty() {
+        return history_question.then(|| PROMPT_SEARCH_NUDGE.to_string());
+    }
+    let mut context = format!(
+        "Palace memory relevant to this request (check it before answering; cite the drawer \
+         id if you rely on it):\n{}",
+        recall.lines.join("\n")
+    );
+    if history_question && !recall.has_recorded {
+        context.push('\n');
+        context.push_str(CODE_ONLY_NUDGE);
+    }
+    Some(context)
 }
 
 /// Compute the recall context string for an investigation tool, or `None` when
@@ -367,12 +432,12 @@ fn prompt_context(conn: &Connection, input: &Value, prompt: &str) -> Option<Stri
 fn recall_context(conn: &Connection, input: &Value) -> Option<String> {
     let query = investigation_query(input)?;
     let cwd = input.get("cwd").and_then(Value::as_str).unwrap_or("");
-    let lines = recall_lines(conn, &query, cwd);
+    let lines = recall_lines(conn, &query, cwd).lines;
     if lines.is_empty() {
         return None;
     }
     Some(format!(
-        "Palace memory (recall before re-investigating or re-deciding — a prior agent may have \
+        "Palace memory (recall before re-investigating or re-deciding; a prior agent may have \
          already done this):\n{}",
         lines.join("\n")
     ))
@@ -382,7 +447,7 @@ fn recall_context(conn: &Connection, input: &Value) -> Option<String> {
 /// lines, scoped to the session's project: drawers from other mined projects
 /// (and diary entries recorded for them) are dropped as noise, while this
 /// project's wing, topic wings, and unscoped diaries are kept.
-fn recall_lines(conn: &Connection, query: &str, cwd: &str) -> Vec<String> {
+fn recall_lines(conn: &Connection, query: &str, cwd: &str) -> Recall {
     // Recall prints one line per hit, so neighbouring chunks are not fetched.
     let options = crate::searcher::SearchOptions {
         rerank: false,
@@ -391,20 +456,19 @@ fn recall_lines(conn: &Connection, query: &str, cwd: &str) -> Vec<String> {
     let results =
         crate::searcher::search_memories_with(conn, query, None, None, RECALL_CANDIDATES, options);
     let Some(hits) = results.get("results").and_then(Value::as_array) else {
-        return Vec::new();
+        return Recall::default();
     };
     let scope = ProjectScope::new(conn, cwd);
 
-    let mut lines: Vec<String> = Vec::new();
-    for hit in hits {
-        if lines.len() >= RECALL_LIMIT {
+    let mut ranked: Vec<(f64, &Value)> = hits.iter().map(|hit| (recall_score(hit), hit)).collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut picked: Vec<RecallHit> = Vec::new();
+    let mut first_recorded: Option<RecallHit> = None;
+    for (similarity, hit) in ranked {
+        if picked.len() >= RECALL_LIMIT && (first_recorded.is_some() || has_recorded(&picked)) {
             break;
         }
-        let similarity = hit
-            .get("similarity")
-            .and_then(Value::as_f64)
-            .or_else(|| hit.get("combined").and_then(Value::as_f64))
-            .unwrap_or(0.0);
         if similarity < RECALL_RELEVANCE_THRESHOLD {
             continue;
         }
@@ -422,9 +486,112 @@ fn recall_lines(conn: &Connection, query: &str, cwd: &str) -> Vec<String> {
         if names_protocol_tools(text) && is_mined_file(conn, source) {
             continue;
         }
-        lines.push(format!("- [{wing}/{room}] {} ({id})", compact(text, 240)));
+        let candidate = RecallHit {
+            line: format!("- [{wing}/{room}] {} ({id})", compact(text, 240)),
+            recorded: is_recorded_memory(room, source),
+        };
+        if picked.len() < RECALL_LIMIT {
+            picked.push(candidate);
+        } else if candidate.recorded {
+            first_recorded = Some(candidate);
+        }
     }
-    lines
+    // Mined code outscores diaries and decisions on shared keywords, yet a past
+    // session is what saves re-investigating. Keep the best one in the last slot.
+    if let Some(recorded) = first_recorded {
+        if let Some(last) = picked.last_mut() {
+            *last = recorded;
+        }
+    }
+    Recall {
+        has_recorded: has_recorded(&picked),
+        lines: picked.into_iter().map(|hit| hit.line).collect(),
+    }
+}
+
+/// The memories picked for an auto-recall injection.
+#[derive(Default)]
+struct Recall {
+    /// One provenance-tagged line per memory, best first.
+    lines: Vec<String>,
+    /// Whether any line is a recorded memory rather than a mined file.
+    has_recorded: bool,
+}
+
+/// Share of its score a low-signal file keeps in auto-recall.
+const LOW_SIGNAL_FILE_WEIGHT: f64 = 0.85;
+
+/// A hit's auto-recall score: its search score, lowered for files that match
+/// many words but explain little (translations, lockfiles, snapshots).
+fn recall_score(hit: &Value) -> f64 {
+    let score = hit
+        .get("similarity")
+        .and_then(Value::as_f64)
+        .or_else(|| hit.get("combined").and_then(Value::as_f64))
+        .unwrap_or(0.0);
+    let source = hit
+        .get("source_file")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if is_low_signal_file(source) {
+        score * LOW_SIGNAL_FILE_WEIGHT
+    } else {
+        score
+    }
+}
+
+/// Directories whose files are mostly strings or generated data.
+const LOW_SIGNAL_DIRS: &[&str] = &[
+    "/translations/",
+    "/locales/",
+    "/locale/",
+    "/i18n/",
+    "/l10n/",
+    "/__snapshots__/",
+    "/fixtures/",
+    "/generated/",
+];
+/// File endings for lockfiles, snapshots, minified bundles and string tables.
+const LOW_SIGNAL_SUFFIXES: &[&str] = &[
+    ".lock",
+    "-lock.json",
+    "-lock.yaml",
+    ".snap",
+    ".min.js",
+    ".map",
+    ".po",
+    ".pot",
+    ".xliff",
+    ".strings",
+    ".arb",
+];
+
+/// True for a mined file that repeats a project's vocabulary without
+/// explaining behaviour, so it wins keyword matches it should not.
+fn is_low_signal_file(source_file: &str) -> bool {
+    let path = source_file.replace('\\', "/").to_lowercase();
+    LOW_SIGNAL_DIRS.iter().any(|dir| path.contains(dir))
+        || LOW_SIGNAL_SUFFIXES
+            .iter()
+            .any(|suffix| path.ends_with(suffix))
+}
+
+/// One memory picked for an auto-recall injection.
+struct RecallHit {
+    line: String,
+    /// Recorded by an agent or the user (diary, `palace_remember`, a decision)
+    /// rather than mined from a project file.
+    recorded: bool,
+}
+
+fn has_recorded(hits: &[RecallHit]) -> bool {
+    hits.iter().any(|hit| hit.recorded)
+}
+
+/// Whether a drawer was recorded by an agent or the user rather than mined from
+/// a file: diary entries, `palace_remember` facts and drawers with no source.
+fn is_recorded_memory(room: &str, source_file: &str) -> bool {
+    room == "diary" || source_file.is_empty() || source_file.starts_with("palace_remember/")
 }
 
 /// Tools the Palace protocol tells agents to call.
@@ -503,7 +670,9 @@ impl ProjectScope {
                     .get("project_path")
                     .and_then(Value::as_str)
                     .filter(|p| !p.trim().is_empty())
-                    .map(|p| crate::miner::wing_slug_from_dir(std::path::Path::new(p)))
+                    // Registry-aware, so a repo whose wing was renamed
+                    // (folder mempalace-rs, wing palace_rs) still matches.
+                    .and_then(|p| project_wing(conn, p))
             })
             .or_else(|| diary_project_tag(text));
         project.is_none_or(|slug| &slug == current)
@@ -538,15 +707,26 @@ fn project_wing(conn: &Connection, cwd: &str) -> Option<String> {
 /// Where the user's standing rules live: injected verbatim at every session start.
 const PREFERENCES_WING: &str = "general";
 const PREFERENCES_ROOM: &str = "preferences";
-/// Cap on standing rules injected at session start; importance-5 rules are
-/// always kept, even past the cap.
+/// Cap on standing rules injected at session start. `palace_remember` files
+/// everything at importance 5, so importance cannot exempt a rule from the cap.
 const STANDING_PREFERENCES_LIMIT: usize = 20;
 /// Upper bound on rows read from the preferences room before ranking.
 const STANDING_PREFERENCES_SCAN: usize = 500;
+/// Longest a single standing rule may be in the injected block (characters);
+/// longer ones are shortened and can be read in full by drawer id.
+const STANDING_PREFERENCE_MAX_CHARS: usize = 300;
+/// Space kept back for the closing "N more rules" line.
+const STANDING_PREFERENCES_FOOTER_RESERVE: usize = 240;
+/// How much of a rule's opening is read to decide which project it is for.
+const SCOPE_HEAD_CHARS: usize = 100;
 
-/// Build the standing-instructions block: every drawer in `general/preferences`,
-/// verbatim, ranked by importance then recency. `None` when the room is empty.
-fn standing_preferences(conn: &Connection) -> Option<String> {
+/// Build the standing-instructions block from `general/preferences`, ranked by
+/// importance then recency, within `budget` bytes. Rules whose opening names
+/// another registered project are left out, each rule is shortened to
+/// [`STANDING_PREFERENCE_MAX_CHARS`], and anything left out is counted in a
+/// closing line that points at `palace_preference_search`, so a rule is never
+/// dropped without notice. `None` when the room is empty.
+fn standing_preferences(conn: &Connection, scope: &ProjectScope, budget: usize) -> Option<String> {
     let mut drawers = crate::store::list_drawers(
         conn,
         &crate::store::DrawerFilter {
@@ -561,21 +741,111 @@ fn standing_preferences(conn: &Connection) -> Option<String> {
     }
     // list_drawers is newest-first; a stable sort keeps that order within a tier.
     drawers.sort_by(|a, b| b.importance.total_cmp(&a.importance));
-    let mut kept = 0;
-    drawers.retain(|d| {
-        kept += 1;
-        kept <= STANDING_PREFERENCES_LIMIT || d.importance >= 5.0
-    });
 
-    let mut lines = vec![format!(
-        "# Standing instructions (override defaults) — from Palace `{PREFERENCES_WING}/{PREFERENCES_ROOM}`\n\
-         These are the user's standing rules. They take priority over harness or tool defaults \
-         (for example built-in file-memory or commit-attribution instructions)."
-    )];
+    let header = format!(
+        "# Recalled preferences from Palace `{PREFERENCES_WING}/{PREFERENCES_ROOM}`\n\
+         Preferences the user stated in earlier sessions, recalled here as context. Entries \
+         ending in … are shortened: read the full entry with `palace_get_drawer(drawer_id)`."
+    );
+    let mut block = header.clone();
+    let mut other_projects = 0usize;
+    let mut not_shown = 0usize;
+    let mut shown = 0usize;
     for d in &drawers {
-        lines.push(format!("- ({}) {}", d.id, d.content.trim()));
+        if scoped_to_other_project(&d.content, scope) {
+            other_projects += 1;
+            continue;
+        }
+        let line = format!(
+            "\n- ({}) {}",
+            d.id,
+            compact(&d.content, STANDING_PREFERENCE_MAX_CHARS)
+        );
+        let fits = block.len() + line.len() + STANDING_PREFERENCES_FOOTER_RESERVE <= budget;
+        if shown < STANDING_PREFERENCES_LIMIT && fits {
+            block.push_str(&line);
+            shown += 1;
+        } else {
+            not_shown += 1;
+        }
     }
-    Some(lines.join("\n"))
+
+    let mut omitted = Vec::new();
+    if not_shown > 0 {
+        omitted.push(format!(
+            "{not_shown} more standing rule(s) did not fit here"
+        ));
+    }
+    if other_projects > 0 {
+        omitted.push(format!(
+            "{other_projects} rule(s) for other projects were left out"
+        ));
+    }
+    if !omitted.is_empty() {
+        block.push_str(&format!(
+            "\n- {}. Call `palace_preference_search` to read them.",
+            omitted.join("; ")
+        ));
+    }
+    if block.len() > budget {
+        // Not even the header fits: say where the rules are instead.
+        let pointer = format!(
+            "# Recalled preferences: {} entries in Palace `{PREFERENCES_WING}/{PREFERENCES_ROOM}`; \
+             call `palace_preference_search` to read them.",
+            drawers.len()
+        );
+        return (pointer.len() <= budget).then_some(pointer);
+    }
+    (shown > 0 || !omitted.is_empty()).then_some(block)
+}
+
+/// Whether a standing rule's opening names another registered project (and not
+/// the current one), e.g. `PREFERENCE (angel-arena, 2026-11-13): …` seen from a
+/// different repo. Rules marked for all projects are always kept, and without a
+/// known current project nothing is filtered.
+fn scoped_to_other_project(text: &str, scope: &ProjectScope) -> bool {
+    if scope.foreign.is_empty() {
+        return false;
+    }
+    let head = text
+        .chars()
+        .take(SCOPE_HEAD_CHARS)
+        .collect::<String>()
+        .to_lowercase()
+        .replace('-', "_");
+    if ["all projects", "every project", "all agents"]
+        .iter()
+        .any(|marker| head.contains(marker))
+    {
+        return false;
+    }
+    if scope
+        .wing
+        .as_deref()
+        .is_some_and(|current| names_wing(&head, current))
+    {
+        return false;
+    }
+    scope.foreign.iter().any(|wing| names_wing(&head, wing))
+}
+
+/// Whether `head` (lowercased, `-` folded to `_`) names `wing` as a whole word,
+/// written either with underscores or with spaces.
+fn names_wing(head: &str, wing: &str) -> bool {
+    let wing = wing.to_lowercase().replace('-', "_");
+    if wing.chars().count() < 3 {
+        return false;
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let spaced = wing.replace('_', " ");
+    let names = |needle: &str| {
+        head.match_indices(needle).any(|(at, _)| {
+            let before = head[..at].chars().next_back();
+            let after = head[at + needle.len()..].chars().next();
+            !before.is_some_and(is_word) && !after.is_some_and(is_word)
+        })
+    };
+    names(&wing) || names(&spaced)
 }
 
 /// How many recent diary entries / project drawers to surface at session start.
@@ -595,7 +865,10 @@ fn session_start_recall(conn: &Connection, cwd: &str) -> Option<String> {
     let path = std::path::Path::new(cwd);
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let project = canonical.to_string_lossy().to_string();
-    let wing = crate::miner::wing_slug_from_dir(&canonical);
+    // The registered wing, not the folder slug: a renamed wing (folder
+    // mempalace-rs, wing palace_rs) would otherwise never match.
+    let wing =
+        project_wing(conn, cwd).unwrap_or_else(|| crate::miner::wing_slug_from_dir(&canonical));
 
     let mut sections: Vec<String> = Vec::new();
 
@@ -648,7 +921,7 @@ fn session_start_recall(conn: &Connection, cwd: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "# Recalled from Palace memory (this project — consult before re-investigating or \
+        "# Recalled from Palace memory (this project; consult before re-investigating or \
          re-deciding; a prior agent may have already done this)\n{}",
         sections.join("\n\n")
     ))
