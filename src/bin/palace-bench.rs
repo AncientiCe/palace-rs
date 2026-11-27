@@ -3,7 +3,7 @@ use anyhow::Result;
 #[cfg(feature = "benchmarks")]
 use clap::{Args, Parser, Subcommand};
 #[cfg(feature = "benchmarks")]
-use palace::beam_qa::{run_beam_qa, Hints, QaOptions};
+use palace::beam_qa::{run_beam_qa, ContextSource, Hints, QaOptions};
 #[cfg(feature = "benchmarks")]
 use palace::benchmarks::{
     prepare_beam_jsonl, run_benchmark, BenchmarkSummary, Chunking, RunOptions,
@@ -89,6 +89,10 @@ struct QaArgs {
     /// Dataset annotations given to the answering model.
     #[arg(long, value_enum, default_value_t = Hints::None)]
     hints: Hints,
+    /// Context source: Palace's retrieved chunks, or the cited gold turns
+    /// (oracle upper bound for the answering model).
+    #[arg(long, value_enum, default_value_t = ContextSource::Palace)]
+    context: ContextSource,
 }
 
 #[cfg(feature = "benchmarks")]
@@ -234,6 +238,7 @@ fn main() -> Result<()> {
                 limit: args.limit,
                 types: args.types,
                 hints: args.hints,
+                context: args.context,
             })?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }

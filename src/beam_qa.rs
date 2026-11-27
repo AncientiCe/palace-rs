@@ -32,6 +32,16 @@ pub enum Hints {
     Exabase,
 }
 
+/// Where the answer context comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ContextSource {
+    /// Palace's ranked chunks from the beam run's cases file.
+    Palace,
+    /// Oracle: the turns BEAM cites as evidence (`answer_turns`), in
+    /// conversation order. Questions without cited turns get no context.
+    Gold,
+}
+
 impl Hints {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -55,10 +65,21 @@ pub struct QaOptions {
     pub limit: Option<usize>,
     pub types: Vec<String>,
     pub hints: Hints,
+    pub context: ContextSource,
+}
+
+#[derive(Deserialize)]
+struct AnswerTurn {
+    id: i64,
+    session_id: String,
+    role: String,
+    content: String,
 }
 
 #[derive(Deserialize)]
 struct Question {
+    #[serde(default)]
+    answer_turns: Vec<AnswerTurn>,
     question_id: String,
     question_type: String,
     question: String,
@@ -114,6 +135,7 @@ pub struct QaSummary {
     pub answer_model: String,
     pub judge_model: String,
     pub hints: String,
+    pub context: String,
     pub max_tokens: usize,
     pub questions: usize,
     pub micro_average: f64,
@@ -139,7 +161,10 @@ pub fn run_beam_qa(options: &QaOptions) -> Result<QaSummary> {
     let done_ids: HashSet<String> = done.iter().map(|c| c.question_id.clone()).collect();
 
     let questions = load_questions(options)?;
-    let mut chunks = load_chunks(&options.cases)?;
+    let mut chunks = match options.context {
+        ContextSource::Palace => load_chunks(&options.cases)?,
+        ContextSource::Gold => HashMap::new(),
+    };
     let client = Ollama::new(&options.ollama_url, options.num_ctx)?;
     let mut out = BufWriter::new(
         OpenOptions::new()
@@ -153,7 +178,10 @@ pub fn run_beam_qa(options: &QaOptions) -> Result<QaSummary> {
         if done_ids.contains(&question.question_id) {
             continue;
         }
-        let ranked = chunks.remove(&question.question_id).unwrap_or_default();
+        let ranked = match options.context {
+            ContextSource::Palace => chunks.remove(&question.question_id).unwrap_or_default(),
+            ContextSource::Gold => gold_chunks(question),
+        };
         let case = answer_and_judge(&client, options, question, ranked);
         eprintln!(
             "[{}/{total}] {} {:.2} ({} ms answer, {} ms judge){}",
@@ -230,6 +258,19 @@ fn load_chunks(path: &PathBuf) -> Result<HashMap<String, Vec<Chunk>>> {
         map.insert(case.question_id, case.chunks);
     }
     Ok(map)
+}
+
+/// The cited evidence turns as context, in conversation order.
+fn gold_chunks(question: &Question) -> Vec<Chunk> {
+    let mut turns: Vec<&AnswerTurn> = question.answer_turns.iter().collect();
+    turns.sort_by_key(|t| t.id);
+    turns
+        .into_iter()
+        .map(|t| Chunk {
+            session_id: t.session_id.clone(),
+            text: format!("{}: {}", t.role, t.content),
+        })
+        .collect()
 }
 
 /// Token estimate used across the bench: bytes / 4.
@@ -752,6 +793,7 @@ fn summarize(options: &QaOptions, cases: &[QaCase]) -> QaSummary {
         answer_model: options.answer_model.clone(),
         judge_model: options.judge_model.clone(),
         hints: options.hints.as_str().to_string(),
+        context: format!("{:?}", options.context).to_lowercase(),
         max_tokens: options.max_tokens,
         questions: cases.len(),
         micro_average: mean(&scores),
