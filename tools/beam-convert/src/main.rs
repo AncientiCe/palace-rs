@@ -43,6 +43,9 @@ struct CanonicalInstance {
     /// The turns BEAM cites as evidence (`source_chat_ids`), in cited order,
     /// for scoring whether retrieval returned the evidence itself.
     answer_turns: Vec<AnswerTurn>,
+    /// The probing question's remaining BEAM fields (answer, rubric,
+    /// ordering_tested, why_unanswerable, ...) for LLM-judged QA scoring.
+    gold: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Serialize, Clone)]
@@ -188,6 +191,11 @@ fn emit_row<W: Write>(row: &Row, row_index: usize, writer: &mut W) -> Result<usi
                 sessions: sessions.iter().map(clone_session).collect(),
                 answer_session_ids,
                 answer_turns,
+                gold: item_obj
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "question")
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
             };
             serde_json::to_writer(&mut *writer, &record)?;
             writer.write_all(b"\n")?;

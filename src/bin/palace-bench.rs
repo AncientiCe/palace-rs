@@ -3,6 +3,8 @@ use anyhow::Result;
 #[cfg(feature = "benchmarks")]
 use clap::{Args, Parser, Subcommand};
 #[cfg(feature = "benchmarks")]
+use palace::beam_qa::{run_beam_qa, Hints, QaOptions};
+#[cfg(feature = "benchmarks")]
 use palace::benchmarks::{
     prepare_beam_jsonl, run_benchmark, BenchmarkSummary, Chunking, RunOptions,
 };
@@ -55,6 +57,41 @@ struct RunArgs {
 }
 
 #[cfg(feature = "benchmarks")]
+#[derive(Args)]
+struct QaArgs {
+    /// Canonical BEAM JSONL with `gold` fields (tools/beam-convert output).
+    questions: PathBuf,
+    /// beam_cases.jsonl from `palace-bench beam --dump-chunks N`.
+    cases: PathBuf,
+    /// Output directory; qa_cases.jsonl is appended to, so a stopped run
+    /// resumes where it left off.
+    output_dir: PathBuf,
+    #[arg(long, default_value = "http://localhost:11434")]
+    ollama_url: String,
+    /// Ollama model that answers.
+    #[arg(long, default_value = "qwen2.5:7b")]
+    answer_model: String,
+    /// Ollama model that judges.
+    #[arg(long, default_value = "qwen2.5:7b")]
+    judge_model: String,
+    /// Retrieved-context budget in estimated tokens (bytes / 4).
+    #[arg(long, default_value_t = 8000)]
+    max_tokens: usize,
+    /// Ollama context window.
+    #[arg(long, default_value_t = 16384)]
+    num_ctx: u32,
+    /// Questions per type.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Only these question types, comma-separated.
+    #[arg(long, value_delimiter = ',')]
+    types: Vec<String>,
+    /// Dataset annotations given to the answering model.
+    #[arg(long, value_enum, default_value_t = Hints::None)]
+    hints: Hints,
+}
+
+#[cfg(feature = "benchmarks")]
 #[derive(Subcommand)]
 enum Command {
     /// Run LongMemEval retrieval recall over an official JSON file.
@@ -62,6 +99,9 @@ enum Command {
     /// Run BEAM retrieval recall over canonical JSONL.
     Beam(RunArgs),
     /// Normalize a JSONL BEAM export into the canonical Palace benchmark shape.
+    /// Answer BEAM questions from a beam run's dumped chunks with a local
+    /// Ollama model, then judge each answer per rubric item.
+    BeamQa(QaArgs),
     PrepareBeam {
         /// Input JSONL exported from BEAM/Hugging Face tooling.
         input: PathBuf,
@@ -181,6 +221,22 @@ fn main() -> Result<()> {
     match cli.command {
         Command::LongMemEval(args) => run("longmemeval", args)?,
         Command::Beam(args) => run("beam", args)?,
+        Command::BeamQa(args) => {
+            let summary = run_beam_qa(&QaOptions {
+                questions: args.questions,
+                cases: args.cases,
+                output_dir: args.output_dir,
+                ollama_url: args.ollama_url,
+                answer_model: args.answer_model,
+                judge_model: args.judge_model,
+                max_tokens: args.max_tokens,
+                num_ctx: args.num_ctx,
+                limit: args.limit,
+                types: args.types,
+                hints: args.hints,
+            })?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
         Command::PrepareBeam { input, output } => {
             let rows = prepare_beam_jsonl(&input, &output)?;
             println!("Prepared {rows} BEAM rows into {}", output.display());

@@ -62,6 +62,8 @@
 pub mod backend;
 pub mod backends;
 #[cfg(feature = "benchmarks")]
+pub mod beam_qa;
+#[cfg(feature = "benchmarks")]
 pub mod benchmarks;
 pub mod clock;
 pub mod closet;
