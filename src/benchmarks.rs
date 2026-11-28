@@ -22,8 +22,7 @@ const TOP_K: usize = 10;
 /// per run; with a directory, once per recipe across runs, since S takes
 /// about 25 minutes to embed and M about 90.
 ///
-/// A recipe names everything that shapes a vector (model, sequence length,
-/// tokenizer revision) and gets its own file, `<dir>/<recipe>.vectors`:
+/// A recipe names everything that shapes a vector (model, sequence length) and gets its own file, `<dir>/<recipe>.vectors`:
 /// records of a little-endian u64 text key, u32 dimension and f32 values,
 /// appended by [`VectorCache::flush`].
 pub struct VectorCache {
@@ -146,14 +145,49 @@ impl VectorCache {
     }
 }
 
+/// Embed each line of `input` (a JSON string per line) with `model` and write
+/// the vectors to `output` as little-endian f32, `dim` values per line, in
+/// input order. With `as_queries` each text is embedded the way a search
+/// embeds its query. Returns (texts, dim).
+pub fn embed_file(
+    model: &'static ModelSpec,
+    input: &Path,
+    output: &Path,
+    as_queries: bool,
+) -> Result<(usize, usize)> {
+    let raw = fs::read_to_string(input).with_context(|| format!("reading {}", input.display()))?;
+    let texts: Vec<String> = raw
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str::<String>(line).context("parsing a JSON string line"))
+        .collect::<Result<_>>()?;
+    let file = File::create(output).with_context(|| format!("creating {}", output.display()))?;
+    let mut writer = BufWriter::new(file);
+    let mut dim = 0;
+    for batch in texts.chunks(256) {
+        let vectors = if as_queries {
+            batch
+                .iter()
+                .map(|text| crate::embedder::embed_query_with(model, text))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            let refs: Vec<&str> = batch.iter().map(String::as_str).collect();
+            crate::embedder::embed_documents_with(model, &refs)?
+        };
+        for vector in vectors {
+            dim = vector.len();
+            for value in vector {
+                writer.write_all(&value.to_le_bytes())?;
+            }
+        }
+    }
+    writer.flush()?;
+    Ok((texts.len(), dim))
+}
+
 /// The recipe a model's document vectors are cached under.
 pub fn vector_recipe(model: &ModelSpec) -> String {
-    format!(
-        "{}-seq{}-tok{}",
-        model.id,
-        model.max_seq_len,
-        crate::embedder::TOKENIZER_REVISION
-    )
+    format!("{}-seq{}", model.id, model.max_seq_len)
 }
 
 /// A key that stays the same across Rust versions, unlike `DefaultHasher`,
@@ -440,6 +474,91 @@ pub struct RunOptions {
     /// Keep document vectors in this directory across runs, one file per
     /// model recipe. `None` embeds everything afresh.
     pub vector_cache_dir: Option<std::path::PathBuf>,
+    /// Write every question with its drawers and query vector, and every
+    /// distinct drawer text, to `research_questions.jsonl` and
+    /// `research_texts.jsonl` in the output directory. With the vector cache
+    /// this is everything an offline replay of the ranker needs.
+    pub research_dump: bool,
+}
+
+/// Writers behind [`RunOptions::research_dump`].
+struct ResearchDump {
+    questions: BufWriter<File>,
+    texts: BufWriter<File>,
+    seen: HashSet<u64>,
+}
+
+impl ResearchDump {
+    fn create(dir: &Path) -> Result<Self> {
+        let open = |name: &str| -> Result<BufWriter<File>> {
+            let path = dir.join(name);
+            Ok(BufWriter::new(
+                File::create(&path).with_context(|| format!("creating {}", path.display()))?,
+            ))
+        };
+        Ok(Self {
+            questions: open("research_questions.jsonl")?,
+            texts: open("research_texts.jsonl")?,
+            seen: HashSet::new(),
+        })
+    }
+
+    fn write(
+        &mut self,
+        instance: &BenchmarkInstance,
+        drawers: &[(usize, usize, String)],
+        query_vector: Option<&[f32]>,
+    ) -> Result<()> {
+        let mut rows = Vec::with_capacity(drawers.len());
+        for (session_index, chunk_index, text) in drawers {
+            let key = text_key(text);
+            if self.seen.insert(key) {
+                serde_json::to_writer(
+                    &mut self.texts,
+                    &serde_json::json!({ "key": format!("{key:016x}"), "text": text }),
+                )?;
+                self.texts.write_all(
+                    b"
+",
+                )?;
+            }
+            rows.push(serde_json::json!([
+                session_index,
+                chunk_index,
+                format!("{key:016x}")
+            ]));
+        }
+        let sessions: Vec<Value> = instance
+            .sessions
+            .iter()
+            .map(|session| serde_json::json!([session.session_id, session.date]))
+            .collect();
+        serde_json::to_writer(
+            &mut self.questions,
+            &serde_json::json!({
+                "question_id": instance.question_id,
+                "question_type": instance.question_type,
+                "question": instance.question,
+                "question_date": instance.question_date,
+                "conversation_id": instance.conversation_id,
+                "answer_session_ids": instance.answer_session_ids,
+                "sessions": sessions,
+                "drawers": rows,
+                "query_vector": query_vector,
+            }),
+        )?;
+        self.questions.write_all(
+            b"
+",
+        )?;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        self.questions.flush()?;
+        self.texts.flush()?;
+        Ok(())
+    }
 }
 
 /// How sessions become drawers. Chunked modes rank a session by its best chunk.
@@ -551,6 +670,8 @@ struct ChunkScore {
     date_boost: f64,
     source_boost: f64,
     repeat_discount: f64,
+    mined_discount: f64,
+    #[serde(skip_serializing_if = "String::is_empty")]
     text: String,
 }
 
@@ -728,11 +849,34 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
         options.vector_cache_dir.as_deref(),
         &vector_recipe(options.model),
     )?;
+    let mut research = if options.research_dump {
+        Some(ResearchDump::create(&options.output_dir)?)
+    } else {
+        None
+    };
+    let mut haystack: Option<(String, Haystack)> = None;
+    let mut ingest_error: Option<anyhow::Error> = None;
     for (index, instance) in instances.iter().enumerate() {
-        let case = match run_case(instance, options, &mut cache) {
+        let key = haystack_key(instance);
+        let reusable = matches!(&haystack, Some((held, _)) if held == key);
+        if !reusable {
+            haystack = None;
+            match ingest_haystack(instance, options, &mut cache) {
+                Ok(ingested) => {
+                    summary.drawers_indexed += ingested.drawers.len();
+                    summary.ingest_ms += ingested.ingest_ms;
+                    haystack = Some((key.to_string(), ingested));
+                }
+                Err(error) => ingest_error = Some(error),
+            }
+        }
+        let outcome = match (&haystack, ingest_error.take()) {
+            (Some((_, ingested)), None) => run_case(instance, options, ingested, research.as_mut()),
+            (_, Some(error)) => Err(error),
+            (None, None) => Err(anyhow::anyhow!("no haystack for {}", instance.question_id)),
+        };
+        let case = match outcome {
             Ok(case) => {
-                summary.drawers_indexed += case.drawer_count;
-                summary.ingest_ms += case.ingest_ms;
                 summary.query_ms += case.query_ms;
                 if case.scored {
                     let hits = HitEvaluation {
@@ -815,6 +959,9 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
         }
     }
     writer.flush()?;
+    if let Some(research) = research.as_mut() {
+        research.flush()?;
+    }
 
     let summary_path = options
         .output_dir
@@ -838,12 +985,32 @@ pub fn prepare_beam_jsonl(input_path: &Path, output_path: &Path) -> Result<usize
     Ok(parse_beam_jsonl(&fs::read_to_string(output_path)?)?.len())
 }
 
-fn run_case(
+/// One haystack ingested into an in-memory palace.
+struct Haystack {
+    conn: rusqlite::Connection,
+    source_to_session: HashMap<String, String>,
+    /// (session index, chunk index, text): one entry per drawer.
+    drawers: Vec<(usize, usize, String)>,
+    ingest_ms: u128,
+}
+
+/// What names a question's haystack: BEAM and LoCoMo ask many questions of
+/// one conversation, which is then ingested once; LongMemEval builds a
+/// haystack per question.
+fn haystack_key(instance: &BenchmarkInstance) -> &str {
+    instance
+        .conversation_id
+        .as_deref()
+        .unwrap_or(&instance.question_id)
+}
+
+fn ingest_haystack(
     instance: &BenchmarkInstance,
     options: &RunOptions,
     cache: &mut VectorCache,
-) -> Result<CaseOutput> {
+) -> Result<Haystack> {
     let benchmark = options.benchmark.as_str();
+    let haystack = haystack_key(instance);
     let conn = crate::db::open_in_memory()?;
     let mut source_to_session = HashMap::new();
 
@@ -895,8 +1062,7 @@ fn run_case(
     };
     for (index, (session_index, chunk_index, text)) in drawers.iter().enumerate() {
         let session = &instance.sessions[*session_index];
-        let source_file =
-            benchmark_source_file(benchmark, &instance.question_id, &session.session_id);
+        let source_file = benchmark_source_file(benchmark, haystack, &session.session_id);
         source_to_session.insert(source_file.clone(), session.session_id.clone());
         let embedding = drawer_embeddings.get(index).map(Vec::as_slice);
         let metadata = serde_json::json!({
@@ -935,7 +1101,27 @@ fn run_case(
             )?;
         }
     }
-    let ingest_ms = ingest_start.elapsed().as_millis();
+    Ok(Haystack {
+        conn,
+        source_to_session,
+        drawers,
+        ingest_ms: ingest_start.elapsed().as_millis(),
+    })
+}
+
+fn run_case(
+    instance: &BenchmarkInstance,
+    options: &RunOptions,
+    haystack: &Haystack,
+    research: Option<&mut ResearchDump>,
+) -> Result<CaseOutput> {
+    let Haystack {
+        conn,
+        source_to_session,
+        drawers,
+        ingest_ms,
+    } = haystack;
+    let ingest_ms = *ingest_ms;
 
     let query_embedding = if options.bm25_only {
         None
@@ -945,6 +1131,9 @@ fn run_case(
             &instance.question,
         )?)
     };
+    if let Some(research) = research {
+        research.write(instance, drawers, query_embedding.as_deref())?;
+    }
     let query_start = Instant::now();
     // Chunked runs rank every chunk so each session can surface through its
     // best one; results arrive best first, so the first chunk seen per
@@ -964,7 +1153,7 @@ fn run_case(
         ..RankOptions::default()
     };
     let results = hybrid_search_with(
-        &conn,
+        conn,
         &instance.question,
         query_embedding.as_deref(),
         VectorSource::Hot,
@@ -975,8 +1164,8 @@ fn run_case(
     )?;
     let query_ms = query_start.elapsed().as_millis();
 
-    let returned_tokens_at_5 = returned_tokens(&results, &source_to_session, 5);
-    let returned_tokens_at_10 = returned_tokens(&results, &source_to_session, 10);
+    let returned_tokens_at_5 = returned_tokens(&results, source_to_session, 5);
+    let returned_tokens_at_10 = returned_tokens(&results, source_to_session, 10);
     let scored = !instance.answer_session_ids.is_empty();
     let drawer_sessions = |results: &[crate::ranker::HybridResult]| -> Vec<String> {
         results
@@ -989,7 +1178,7 @@ fn run_case(
         scored.then(|| DrawerView::of(&drawer_sessions(&results), &instance.answer_session_ids));
     let drawer_view_without_source_decay = if scored {
         let plain = hybrid_search_with(
-            &conn,
+            conn,
             &instance.question,
             query_embedding.as_deref(),
             VectorSource::Hot,
@@ -1024,7 +1213,13 @@ fn run_case(
                 date_boost: result.date_boost,
                 source_boost: result.source_boost,
                 repeat_discount: result.repeat_discount,
-                text: result.drawer.text.clone(),
+                mined_discount: result.mined_discount,
+                // The research dump already holds every text once.
+                text: if options.research_dump {
+                    String::new()
+                } else {
+                    result.drawer.text.clone()
+                },
             })
         })
         .collect();
@@ -1106,11 +1301,17 @@ fn parse_beam_instance(value: &Value, line_index: usize) -> Result<BenchmarkInst
                         .map(session_content)
                         .unwrap_or_else(|| session_content(session))
                 });
+                // A session exported as "role: text" lines is read back as
+                // turns, so it is chunked by exchange like any mined chat.
+                let raw = session
+                    .get("turns")
+                    .cloned()
+                    .or_else(|| turns_from_content(&content));
                 BenchmarkSession {
                     session_id,
                     date: string_field(session, "date"),
                     content,
-                    raw: session.get("turns").cloned(),
+                    raw,
                 }
             })
             .collect()
@@ -1134,6 +1335,37 @@ fn parse_beam_instance(value: &Value, line_index: usize) -> Result<BenchmarkInst
         sessions,
         answer_session_ids,
     })
+}
+
+/// The turns of a transcript written as "user: ..." / "assistant: ..."
+/// lines, where a turn runs until the next such line. `None` when the text
+/// has no such lines.
+fn turns_from_content(content: &str) -> Option<Value> {
+    let mut turns: Vec<(String, String)> = Vec::new();
+    for line in content.lines() {
+        let start = ["user", "assistant"].into_iter().find_map(|role| {
+            line.strip_prefix(role)
+                .and_then(|rest| rest.strip_prefix(": "))
+                .map(|rest| (role, rest))
+        });
+        match (start, turns.last_mut()) {
+            (Some((role, rest)), _) => turns.push((role.to_string(), rest.to_string())),
+            (None, Some((_, text))) => {
+                text.push('\n');
+                text.push_str(line);
+            }
+            (None, None) => return None,
+        }
+    }
+    if turns.is_empty() {
+        return None;
+    }
+    Some(Value::Array(
+        turns
+            .into_iter()
+            .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+            .collect(),
+    ))
 }
 
 fn count_longmemeval_abstentions(raw: &str) -> Result<usize> {

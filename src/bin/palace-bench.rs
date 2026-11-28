@@ -58,6 +58,10 @@ struct RunArgs {
     /// (model, sequence length, tokenizer revision).
     #[arg(long)]
     vector_cache: Option<PathBuf>,
+    /// Write every question with its drawers and query vector, and every
+    /// distinct drawer text, for replaying the ranker offline.
+    #[arg(long)]
+    research_dump: bool,
 }
 
 #[cfg(feature = "benchmarks")]
@@ -110,6 +114,18 @@ enum Command {
     /// Answer BEAM questions from a beam run's dumped chunks with a local
     /// Ollama model, then judge each answer per rubric item.
     BeamQa(QaArgs),
+    /// Embed a file of JSON-string lines to raw little-endian f32 vectors.
+    Embed {
+        /// One JSON string per line.
+        input: PathBuf,
+        /// Output: `dim` f32 values per input line.
+        output: PathBuf,
+        #[arg(long, default_value = "minilm-l6-v2-q8")]
+        model: String,
+        /// Embed each line the way a search embeds its query.
+        #[arg(long)]
+        queries: bool,
+    },
     PrepareBeam {
         /// Input JSONL exported from BEAM/Hugging Face tooling.
         input: PathBuf,
@@ -164,6 +180,7 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
             dump_chunks: args.dump_chunks,
             include_abstention: args.include_abstention,
             vector_cache_dir: args.vector_cache.clone(),
+            research_dump: args.research_dump,
         })?;
         println!("{}", serde_json::to_string_pretty(&summary)?);
         summaries.push(summary);
@@ -246,6 +263,19 @@ fn main() -> Result<()> {
                 context: args.context,
             })?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        Command::Embed {
+            input,
+            output,
+            model,
+            queries,
+        } => {
+            let model = models(&[model])?[0];
+            let (texts, dim) = palace::benchmarks::embed_file(model, &input, &output, queries)?;
+            println!(
+                "Embedded {texts} texts ({dim} dimensions) into {}",
+                output.display()
+            );
         }
         Command::PrepareBeam { input, output } => {
             let rows = prepare_beam_jsonl(&input, &output)?;
