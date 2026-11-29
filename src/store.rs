@@ -714,6 +714,57 @@ pub fn vector_search_in(
     Ok(scored)
 }
 
+/// The `source` vectors of the drawers in `ids`, by drawer id. Drawers
+/// without one are left out.
+pub fn drawer_vectors(
+    conn: &Connection,
+    source: VectorSource,
+    ids: &[&str],
+) -> Result<HashMap<String, Vec<f32>>> {
+    let mut found = HashMap::new();
+    match source {
+        VectorSource::Loaded(loaded) => {
+            let wanted: std::collections::HashSet<&str> = ids.iter().copied().collect();
+            for (id, vector) in &loaded.rows {
+                if wanted.contains(id.as_str()) {
+                    found.insert(id.clone(), vector.clone());
+                }
+            }
+        }
+        VectorSource::Hot => {
+            let mut stmt = conn
+                .prepare_cached("SELECT embedding FROM drawers WHERE id = ?1")
+                .context("preparing drawer vector lookup")?;
+            for id in ids {
+                let blob: Option<Vec<u8>> = stmt
+                    .query_row(params![id], |row| row.get(0))
+                    .optional()?
+                    .flatten();
+                if let Some(blob) = blob {
+                    found.insert((*id).to_string(), blob_to_vec(&blob));
+                }
+            }
+        }
+        VectorSource::Stored(model) => {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT vec FROM embedding_vectors
+                     WHERE owner_kind = 'drawer' AND owner_id = ?1 AND model = ?2",
+                )
+                .context("preparing stored vector lookup")?;
+            for id in ids {
+                let blob: Option<Vec<u8>> = stmt
+                    .query_row(params![id, model], |row| row.get(0))
+                    .optional()?;
+                if let Some(blob) = blob {
+                    found.insert((*id).to_string(), blob_to_vec(&blob));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Cosine of `query_vec` with every drawer vector of `source` matching
 /// `filter`, best first. Reads drawer ids and vectors only, not their text.
 /// Vectors whose length differs from `query_vec` are skipped.
