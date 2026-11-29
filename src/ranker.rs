@@ -90,7 +90,6 @@ pub struct RankOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Spread {
     /// Every later drawer of the same source, once per earlier one.
-    #[default]
     Source,
     /// Only other parts of the same exchange (same source, same first line):
     /// a long reply split in pieces. Other drawers of a source keep their
@@ -98,6 +97,7 @@ pub enum Spread {
     Exchange,
     /// As `Exchange`, plus other drawers of the same source in proportion to
     /// how much they repeat a higher one: decay to the power of their cosine.
+    #[default]
     Redundancy,
 }
 
@@ -114,7 +114,7 @@ impl Default for RankOptions {
             source_decay: SOURCE_DECAY,
             vector_depth: None,
             keyword_match_cosine: true,
-            spread: Spread::Source,
+            spread: Spread::Redundancy,
         }
     }
 }
@@ -341,7 +341,9 @@ pub fn hybrid_search_with(
             f64::from(u8::from(same_exchange(a, b)))
         }),
         Spread::Redundancy => {
-            let vectors = if query_vec.is_some() {
+            // Vectors are only needed to compare conversation exchanges.
+            let has_exchanges = results.iter().take(SPREAD_DEPTH).any(is_exchange);
+            let vectors = if query_vec.is_some() && has_exchanges {
                 let ids: Vec<&str> = results
                     .iter()
                     .take(SPREAD_DEPTH)

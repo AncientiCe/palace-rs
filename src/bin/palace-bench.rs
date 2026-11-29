@@ -65,15 +65,15 @@ struct RunArgs {
     #[arg(long)]
     research_dump: bool,
     /// Which lower drawers lose the source decay for a higher one. A value
-    /// other than `source` writes to <output_dir>/<model-id>-<mode>-<spread>/.
-    #[arg(long, value_enum, default_value_t = SpreadArg::Source)]
+    /// other than `redundancy` (the default) writes to <output_dir>/<model-id>-<mode>-<spread>/.
+    #[arg(long, value_enum, default_value_t = SpreadArg::Redundancy)]
     spread: SpreadArg,
 }
 
 #[cfg(feature = "benchmarks")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum SpreadArg {
-    /// Every later drawer of the same source (the shipped rule).
+    /// Every later drawer of the same source (the old default).
     Source,
     /// Only other parts of the same exchange.
     Exchange,
@@ -212,7 +212,7 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
         } else {
             format!("{name}-{}", args.chunking.as_str())
         };
-        if args.spread != SpreadArg::Source {
+        if args.spread != SpreadArg::Redundancy {
             dir_name = format!("{dir_name}-{}", args.spread.as_str());
         }
         let output_dir = args.output_dir.join(dir_name);
