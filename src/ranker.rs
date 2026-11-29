@@ -402,11 +402,14 @@ fn add_source_evidence(results: &mut [HybridResult], weight: f64) {
     }
 }
 
+/// Best first; equal scores by drawer id, so a search returns the same order
+/// every time (candidates are gathered in a hash map, whose order varies).
 fn sort_by_score(results: &mut [HybridResult]) {
     results.sort_by(|a, b| {
         b.combined
             .partial_cmp(&a.combined)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.drawer.id.cmp(&b.drawer.id))
     });
 }
 
