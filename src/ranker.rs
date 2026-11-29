@@ -84,7 +84,9 @@ pub struct RankOptions {
     pub spread: Spread,
 }
 
-/// Which lower-ranked drawers `source_decay` applies to.
+/// Which lower-ranked drawers `source_decay` applies to. `Exchange` and
+/// `Redundancy` change only conversation exchanges; other drawers keep the
+/// `Source` rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Spread {
     /// Every later drawer of the same source, once per earlier one.
@@ -333,6 +335,9 @@ pub fn hybrid_search_with(
     match options.spread {
         Spread::Source => spread_sources(&mut results, options.source_decay),
         Spread::Exchange => spread_by_overlap(&mut results, options.source_decay, |a, b| {
+            if !(is_exchange(a) && is_exchange(b)) {
+                return 1.0;
+            }
             f64::from(u8::from(same_exchange(a, b)))
         }),
         Spread::Redundancy => {
@@ -347,7 +352,7 @@ pub fn hybrid_search_with(
                 HashMap::new()
             };
             spread_by_overlap(&mut results, options.source_decay, |a, b| {
-                if same_exchange(a, b) {
+                if !(is_exchange(a) && is_exchange(b)) || same_exchange(a, b) {
                     return 1.0;
                 }
                 match (vectors.get(&a.drawer.id), vectors.get(&b.drawer.id)) {
@@ -484,6 +489,14 @@ fn spread_sources(results: &mut [HybridResult], decay: f64) {
         *earlier += 1;
     }
     sort_by_score(results);
+}
+
+/// True for a drawer the conversation miner cut: a user turn written as a
+/// `> ` line, then the reply. The exchange and redundancy rules apply only
+/// to these; chunks of mined files and filed memories spread as the source
+/// rule spreads them, so one file still can't fill the results.
+fn is_exchange(result: &HybridResult) -> bool {
+    result.drawer.text.starts_with("> ")
 }
 
 /// True when `a` and `b` are parts of one exchange: the same source and the

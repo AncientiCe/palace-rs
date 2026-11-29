@@ -455,6 +455,65 @@ fn discount_of(found: &[(String, f64)], start: &str) -> f64 {
 }
 
 #[test]
+fn new_spreads_keep_one_file_from_filling_the_results() {
+    // Chunks of a mined file are not exchanges (no "> " user turn), so the
+    // exchange and redundancy rules spread them as the source rule does.
+    let conn = db::open_in_memory().expect("db should open");
+    let axis = |i: usize| -> Vec<f32> { (0..384).map(|j| f32::from(u8::from(j == i))).collect() };
+    for chunk in 0..4 {
+        add_drawer(
+            &conn,
+            "w",
+            "r",
+            &format!("fn garden_{chunk}() {{ tomatoes basil beds }}"),
+            Some(&axis(chunk % 2)),
+            "/repo/src/garden.rs",
+            chunk,
+            "test",
+            3.0,
+        )
+        .unwrap();
+    }
+    let query: Vec<f32> = (0..384)
+        .map(|j| {
+            if j < 2 {
+                std::f32::consts::FRAC_1_SQRT_2
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let discounts = |spread: Spread| -> Vec<f64> {
+        let mut found: Vec<(String, f64)> = hybrid_search_with(
+            &conn,
+            "tomatoes basil",
+            Some(&query),
+            VectorSource::Hot,
+            palace::embedder::active_model(),
+            &DrawerFilter::default(),
+            10,
+            &RankOptions {
+                spread,
+                ..RankOptions::default()
+            },
+        )
+        .expect("hybrid search should work")
+        .into_iter()
+        .map(|result| (result.drawer.text, result.repeat_discount))
+        .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found.into_iter().map(|(_, discount)| discount).collect()
+    };
+    for spread in [Spread::Exchange, Spread::Redundancy] {
+        let discounted = discounts(spread)
+            .iter()
+            .filter(|discount| **discount > 0.0)
+            .count();
+        assert_eq!(discounted, 3, "{spread:?}: all but the best chunk lose");
+    }
+}
+
+#[test]
 fn source_spread_discounts_every_later_drawer_of_a_source() {
     let found = discount_by_chunk(Spread::Source);
     assert!(discount_of(&found, "stakes in the shed") > 0.0);
