@@ -16,6 +16,28 @@ This Rust implementation uses its own `0.x` version track.
   `palace` isn't installed, the hooks stay out of the way and the MCP server
   says how to install it. The plugin manifest now carries a `version` (kept
   equal to the crate version) and an icon.
+- **Search returns more of a long conversation's evidence.** A drawer used
+  to lose 10% for every higher-ranked drawer of the same conversation, even
+  when it said something different, so in a long chat the turns that hold
+  an answer were pushed out. Now another part of the same exchange still
+  loses the full 10%, and other drawers of the conversation lose it only in
+  proportion to how much they repeat a higher one. Evidence turns in the
+  first 10 results: LongMemEval S 83% to 86%, LongMemEval M 70% to 72%,
+  LoCoMo 68% to 70%, BEAM 1M 33% to 36%. Which conversations come back is
+  unchanged. Mined files and filed memories spread as before, so one file
+  still can't fill the results. `RankOptions` has a new `spread` field
+  (`Spread::Redundancy` by default; `Spread::Source` is the old rule).
+
+### Fixed
+
+- **Embedding no longer stalls on very long words.** A drawer holding an
+  unbroken string of thousands of characters (a hash, base64 blob or
+  minified line) could take hours to embed, because the tokenizer tried
+  every substring of it. Like the reference BERT tokenizer, a word over 100
+  characters is now one unknown token. Shorter words embed as before.
+- **The same search returns the same order every time.** Results with equal
+  scores came back in whatever order the candidates were gathered; they are
+  now ordered by drawer id.
 
 ## [0.20.12] - 2026-11-25
 

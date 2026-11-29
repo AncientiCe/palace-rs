@@ -225,6 +225,10 @@ fn basic_tokenize(text: &str) -> Vec<String> {
     tokens
 }
 
+/// Longest word WordPiece splits into pieces, as in the reference BERT
+/// tokenizer (`max_input_chars_per_word`).
+const MAX_WORD_CHARS: usize = 100;
+
 fn wordpiece_tokenize(
     token: &str,
     vocab: &HashMap<String, i64>,
@@ -240,6 +244,12 @@ fn wordpiece_tokenize(
     }
 
     let chars: Vec<char> = token.chars().collect();
+    // As in the reference BERT tokenizer: a longer word is one [UNK]. Trying
+    // every substring of a hash or base64 blob would take hours.
+    if chars.len() > MAX_WORD_CHARS {
+        output.push(unk_id);
+        return;
+    }
     let mut start = 0;
     let mut is_bad = false;
 
@@ -802,6 +812,45 @@ mod tests {
                 l2_normalize(&result)
             })
             .collect()
+    }
+
+    fn tiny_vocab() -> HashMap<String, i64> {
+        ["[UNK]", "a", "##a", "b", "##b"]
+            .iter()
+            .enumerate()
+            .map(|(id, piece)| (piece.to_string(), id as i64))
+            .collect()
+    }
+
+    #[test]
+    fn wordpiece_splits_a_word_into_known_pieces() {
+        let mut out = Vec::new();
+        wordpiece_tokenize("abba", &tiny_vocab(), 0, &mut out);
+        assert_eq!(out, vec![1, 4, 4, 2]);
+    }
+
+    #[test]
+    fn wordpiece_turns_an_overlong_word_into_one_unknown_quickly() {
+        // A 26,000-character unbroken word (a hash or base64 blob pasted into
+        // a chat) once took hours: every substring was tried. The reference
+        // BERT tokenizer gives any word over 100 characters one [UNK].
+        let word = "ab".repeat(13_000);
+        let started = std::time::Instant::now();
+        let mut out = vec![7];
+        wordpiece_tokenize(&word, &tiny_vocab(), 0, &mut out);
+        assert_eq!(out, vec![7, 0], "earlier pieces kept, one [UNK] added");
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn wordpiece_keeps_a_word_of_exactly_one_hundred_characters() {
+        let mut out = Vec::new();
+        wordpiece_tokenize(&"a".repeat(100), &tiny_vocab(), 0, &mut out);
+        assert_eq!(out.len(), 100, "100 characters is still split into pieces");
     }
 
     #[test]
