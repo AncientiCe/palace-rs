@@ -6,6 +6,17 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Added
+
+- **Wider benchmark results in `docs/benchmarks.md`.** Besides LongMemEval
+  `recall_any`, the page now reports `recall_all` (every gold session in the
+  top K) for LongMemEval S and M, recall over the drawers a search actually
+  returns, and evidence-turn recall: the share of the turns that hold an
+  answer found in the first 5 or 10 drawers or within a token budget. New
+  sections cover LoCoMo (1,536 questions) and BEAM at 100K, 500K and 1M
+  tokens, with results per question type and per memory ability. All figures
+  are retrieval only, with no LLM, from runs of the current ranking.
+
 ### Changed
 
 - **Claude Code plugin starts palace through a shipped node launcher.** The
