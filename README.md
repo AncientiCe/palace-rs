@@ -478,6 +478,7 @@ Run `palace <command> --help` for every flag.
 | `palace doctor` | Check the binary, database, MCP configs, and rules |
 | `palace seed-adoption-facts` | Seed knowledge-graph facts that make agent recall measurable |
 | `palace feedback` | Open a pre-filled public GitHub discussion to share feedback (`--no-open` prints the link, `--done` pauses the reminder after you posted) |
+| `palace report slow-search` | Draft a GitHub issue about the last search over 1 s: counts, sizes and timings only (`--submit` opens it pre-filled; you post it yourself) |
 
 **Adding memory**
 
@@ -696,7 +697,9 @@ Settings load in this order: environment variables, then
 | `PALACE_RERANK_MODEL` | built-in | Override the reranker model |
 | `PALACE_ENTITY_LANGUAGES` | `en` | Comma-separated languages for entity detection |
 | `PALACE_GAIN_DISABLED` | off | `1` turns off usage recording |
-| `PALACE_FEEDBACK_DISABLED` | off | `1` stops the feedback-link hint in `palace_session_context` |
+| `PALACE_FEEDBACK_DISABLED` | off | `1` stops the feedback-link hint in `palace_session_context`, and the slow-search hint |
+| `PALACE_SLOW_SEARCH_DISABLED` | off | `1` stops recording slow searches and the hint to report them |
+| `PALACE_SLOW_SEARCH_MS` | `1000` | Search time (after the model is loaded) above which a search counts as slow |
 | `PALACE_PROJECT` | auto | Project name used for gain attribution when a call names no `project_path` or project wing |
 | `PALACE_SOURCE_DIR` | `~/Desktop/transcripts` | Default source for `palace split` |
 | `PALACE_MINE_TRACE` | off | `1` prints per-stage mining timings |
@@ -892,6 +895,14 @@ convention question account for the difference.
   Otherwise it returns after another 5 sessions, at most once a week, and
   after 3 unanswered hints at most once a month. Set
   `PALACE_FEEDBACK_DISABLED=1` to never see the hint.
+- **Slow-search reports are drafts you post yourself.** When a search takes
+  over 1 second (after the model is loaded), Palace keeps that one
+  measurement locally and, at most once a week, suggests
+  `palace report slow-search`. That prints a draft issue with your Palace
+  version, OS, embedding model, drawer, wing and room counts, database size
+  and the search's timings. It never includes queries, memory text, wing or
+  room names, or paths. `--submit` opens it as a pre-filled GitHub issue that
+  you read and post. Set `PALACE_SLOW_SEARCH_DISABLED=1` to turn it off.
 - **Back up** with `palace export`, or copy `palace.db`.
 - **Delete** a single memory with `palace_forget`, or everything by removing
   `~/.palace`.

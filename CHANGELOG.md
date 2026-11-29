@@ -6,6 +6,20 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Added
+
+- **Slow searches can be reported.** When a search takes over 1 second
+  (timed after the embedding model is loaded, so a cold start doesn't count),
+  `palace_search` adds a `slow_search` hint for the agent and `palace search`
+  prints one line to stderr, at most once a week. `palace report slow-search`
+  prints a draft GitHub issue; `--submit` opens it pre-filled and you post it
+  yourself. Palace sends nothing. The report holds the version, OS, embedding
+  model, drawer, wing and room counts, database size and per-phase timings,
+  never queries, memory text, wing or room names, or paths. Drafting a report
+  quiets the hint until the next version. `PALACE_SLOW_SEARCH_DISABLED=1` (or
+  `PALACE_FEEDBACK_DISABLED=1`) turns it off; `PALACE_SLOW_SEARCH_MS` moves the
+  threshold.
+
 ## [0.20.13] - 2026-11-29
 
 ### Added
