@@ -39,17 +39,6 @@ This Rust implementation uses its own `0.x` version track.
   scores came back in whatever order the candidates were gathered; they are
   now ordered by drawer id.
 
-### Fixed
-
-- **Embedding no longer stalls on very long words.** A drawer holding an
-  unbroken string of thousands of characters (a hash, base64 blob or
-  minified line) could take hours to embed, because the tokenizer tried
-  every substring of it. Like the reference BERT tokenizer, a word over 100
-  characters is now one unknown token. Shorter words embed as before.
-- **The same search returns the same order every time.** Results with equal
-  scores came back in whatever order the candidates were gathered; they are
-  now ordered by drawer id.
-
 ## [0.20.12] - 2026-11-25
 
 ### Changed
