@@ -1,5 +1,5 @@
 use palace::db;
-use palace::ranker::{hybrid_search, hybrid_search_with, RankOptions};
+use palace::ranker::{hybrid_search, hybrid_search_with, RankOptions, Spread};
 use palace::store::{add_drawer, DrawerFilter, VectorSource};
 
 #[test]
@@ -367,6 +367,126 @@ fn one_source_does_not_fill_the_results() {
         .collect();
     assert_eq!(repeats[0], 0.0);
     assert!(repeats[1] > 0.0 && repeats[2] > repeats[1]);
+}
+
+/// One long source: two parts of the same exchange (same user turn), a
+/// different exchange that repeats them, and a different exchange about
+/// something else. Returns the connection and the query vector.
+fn long_source() -> (rusqlite::Connection, Vec<f32>) {
+    let conn = db::open_in_memory().expect("db should open");
+    let axis = |i: usize| -> Vec<f32> { (0..384).map(|j| f32::from(u8::from(j == i))).collect() };
+    let (tomatoes, shed) = (axis(0), axis(1));
+    for (chunk, text, vector) in [
+        (
+            0,
+            "> how do I plan the garden\ntomatoes basil in the first beds",
+            &tomatoes,
+        ),
+        (
+            1,
+            "> how do I plan the garden\ntomatoes basil watering after",
+            &tomatoes,
+        ),
+        (
+            2,
+            "> and next spring\ntomatoes basil in the same beds again",
+            &tomatoes,
+        ),
+        (
+            3,
+            "> where do the tools go\ntomatoes basil stakes in the shed",
+            &shed,
+        ),
+    ] {
+        add_drawer(
+            &conn,
+            "w",
+            "r",
+            text,
+            Some(vector),
+            "long.txt",
+            chunk,
+            "test",
+            3.0,
+        )
+        .unwrap();
+    }
+    let query: Vec<f32> = (0..384)
+        .map(|j| {
+            if j < 2 {
+                std::f32::consts::FRAC_1_SQRT_2
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    (conn, query)
+}
+
+fn discount_by_chunk(spread: Spread) -> Vec<(String, f64)> {
+    let (conn, query) = long_source();
+    let mut found: Vec<(String, f64)> = hybrid_search_with(
+        &conn,
+        "tomatoes basil",
+        Some(&query),
+        VectorSource::Hot,
+        palace::embedder::active_model(),
+        &DrawerFilter::default(),
+        10,
+        &RankOptions {
+            spread,
+            ..RankOptions::default()
+        },
+    )
+    .expect("hybrid search should work")
+    .into_iter()
+    .map(|result| (result.drawer.text, result.repeat_discount))
+    .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn discount_of(found: &[(String, f64)], start: &str) -> f64 {
+    found
+        .iter()
+        .find(|(text, _)| text.contains(start))
+        .map(|(_, discount)| *discount)
+        .expect("drawer should be found")
+}
+
+#[test]
+fn source_spread_discounts_every_later_drawer_of_a_source() {
+    let found = discount_by_chunk(Spread::Source);
+    assert!(discount_of(&found, "stakes in the shed") > 0.0);
+}
+
+#[test]
+fn exchange_spread_discounts_only_parts_of_one_exchange() {
+    let found = discount_by_chunk(Spread::Exchange);
+    let parts = [
+        discount_of(&found, "in the first beds"),
+        discount_of(&found, "watering after"),
+    ];
+    assert!(
+        parts.iter().filter(|discount| **discount > 0.0).count() == 1,
+        "the second part of the garden exchange is discounted: {found:?}"
+    );
+    assert_eq!(discount_of(&found, "same beds again"), 0.0);
+    assert_eq!(discount_of(&found, "stakes in the shed"), 0.0);
+}
+
+#[test]
+fn redundancy_spread_discounts_drawers_that_repeat_a_higher_one() {
+    let found = discount_by_chunk(Spread::Redundancy);
+    assert!(
+        discount_of(&found, "same beds again") > 0.0,
+        "a different exchange saying the same thing is discounted: {found:?}"
+    );
+    assert_eq!(
+        discount_of(&found, "stakes in the shed"),
+        0.0,
+        "a drawer about something else keeps its score: {found:?}"
+    );
 }
 
 #[test]
