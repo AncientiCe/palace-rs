@@ -370,6 +370,39 @@ fn one_source_does_not_fill_the_results() {
 }
 
 #[test]
+fn equal_scores_come_back_in_the_same_order_every_time() {
+    let conn = db::open_in_memory().expect("db should open");
+    for chunk in 0..20 {
+        add_drawer(
+            &conn,
+            "w",
+            "r",
+            "garden tomatoes basil",
+            None,
+            "",
+            chunk,
+            "test",
+            3.0,
+        )
+        .unwrap();
+    }
+    let ids = || -> Vec<String> {
+        hybrid_search(&conn, "garden tomatoes", None, &DrawerFilter::default(), 20)
+            .expect("hybrid search should work")
+            .into_iter()
+            .map(|result| result.drawer.id)
+            .collect()
+    };
+    let first = ids();
+    let mut sorted = first.clone();
+    sorted.sort();
+    assert_eq!(first, sorted, "ties are ordered by drawer id");
+    for _ in 0..10 {
+        assert_eq!(ids(), first, "the same search returns the same order");
+    }
+}
+
+#[test]
 fn hybrid_search_result_has_filed_at() {
     // Verify the new filed_at field is populated on SearchResult.
     let conn = db::open_in_memory().expect("db should open");
