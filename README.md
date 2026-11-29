@@ -758,13 +758,18 @@ include a handful of phrases taken from the eval's own questions (such as
 "explain themselves", "proof priority" and "release theme"), so the tuned
 scores here and in the bake-off below are higher than general ranking alone
 would give. We keep them until general improvements reach the same numbers, then
-remove them. Measured on the same code with those phrases removed:
+remove them. With the phrases, as measured on 29 Nov; without them, as
+measured on 25 Oct:
 
-| Mode | With the eval phrases (tuned) R@1 / R@5 | Without them R@1 / R@5 |
+| Mode | With the eval phrases (tuned) R@1 / R@5 | Without them R@1 / R@5 (25 Oct) |
 |---|---:|---:|
 | Keyword-only (this test) | 0.863 / 1.000 | 0.804 / 0.961 |
 | `minilm-l6-v2` | 0.902 / 1.000 | 0.902 / 1.000 |
-| `minilm-l6-v2-q8` | 0.922 / 1.000 | 0.902 / 1.000 |
+| `minilm-l6-v2-q8` | 0.902 / 1.000 | 0.902 / 1.000 |
+
+`minilm-l6-v2-q8` scored 0.922 with the phrases until 20 Nov, when keyword
+matches outside the closest drawers started keeping their real cosine instead
+of 0: one preference question now ranks a near-identical drawer first.
 
 The phrases have no effect outside this eval: real-palace probes and every
 per-session LongMemEval ranking are identical with and without them.
@@ -783,20 +788,22 @@ PALACE_RUN_BAKEOFF=1 PALACE_BAKEOFF_DB=~/.palace/palace/palace.db \
 
 | Model | Coding eval R@1 / R@5 (tuned) | Palace probes R@1 / R@5 | Indexing | Query p95 |
 |---|---:|---:|---:|---:|
-| `minilm-l6-v2-q8` (default) | **0.922** / 1.000 | **0.900** / 0.970 | **150 drawers/s** | 2.0 ms |
-| `minilm-l6-v2` | **0.922** / 1.000 | 0.890 / 0.975 | 132 drawers/s | 2.1 ms |
-| `bge-small` | 0.882 / 1.000 | **0.905 / 0.980** | 68 drawers/s | 5.9 ms |
-| `bge-small-q8` | 0.882 / 1.000 | 0.890 / 0.980 | 79 drawers/s | 4.5 ms |
-| `bge-base-q8` | 0.882 / 1.000 | 0.900 / 0.980 | 40 drawers/s | 6.5 ms |
+| `minilm-l6-v2-q8` (default) | **0.902** / 1.000 | 0.925 / 0.990 | **123 drawers/s** | **2.3 ms** |
+| `minilm-l6-v2` | **0.902** / 1.000 | 0.920 / 0.990 | 118 drawers/s | 2.5 ms |
+| `bge-small` | 0.882 / 1.000 | 0.940 / 0.990 | 66 drawers/s | 6.2 ms |
+| `bge-small-q8` | 0.882 / 1.000 | **0.950** / 0.990 | 67 drawers/s | 5.4 ms |
+| `bge-base-q8` | 0.882 / 1.000 | 0.930 / **0.995** | 36 drawers/s | 7.5 ms |
 
-Hybrid recall, 400 drawers sampled from a 10,800-drawer palace, Windows,
-16 threads. int8 models embed one text per call: their activation scales
+Hybrid recall, 400 drawers sampled from a 14,284-drawer palace, Windows,
+16 threads, measured 29 Nov 2026. int8 models embed one text per call: their activation scales
 cover the whole batch, so batching would make a text's vector depend on its
-neighbours. On longer drawers (the synthetic speed corpus) q8 indexes about
-1.7x faster than fp32. BGE ranks best with a 0.5 cosine floor and an even cosine/BM25
+neighbours. On this palace's drawers q8 indexed slightly faster than fp32;
+on the longer drawers of the synthetic speed corpus it was about 1.7x faster
+(October). BGE ranks best with a 0.5 cosine floor and an even cosine/BM25
 split, which its registry entry carries. A model ships as non-experimental
 only if it matches MiniLM on the coding-agent eval, so the BGE models stay
-experimental for now; on real-palace probes they are about level. `verify`
+experimental for now. On real-palace probes they are slightly ahead at R@1
+(3 to 5 more of the 200 probes) and index about half as fast. `verify`
 measures the same thing on your own palace before it switches.
 
 ### LongMemEval
@@ -808,15 +815,21 @@ questions are excluded, as is standard.
 | Configuration | Model | R@1 | R@5 | R@10 |
 |---|---|---:|---:|---:|
 | `oracle` split (sanity check) | `minilm-l6-v2` | 1.000 | 1.000 | 1.000 |
-| One drawer per session | `minilm-l6-v2` | 0.896 | 0.981 | 0.991 |
-| One drawer per session | `minilm-l6-v2-q8` | 0.898 | 0.981 | 0.991 |
-| **Exchange pairs**, as Palace mines chats | `minilm-l6-v2-q8` | **0.915** | **0.987** | **0.996** |
+| One drawer per session (October) | `minilm-l6-v2` | 0.896 | 0.981 | 0.991 |
+| One drawer per session (October) | `minilm-l6-v2-q8` | 0.898 | 0.981 | 0.991 |
+| **Exchange pairs**, as Palace mines chats | `minilm-l6-v2-q8` | **0.913** | **0.987** | **0.996** |
 
 The exchange-pair row is how Palace actually stores conversations: each
 session goes through the same normaliser and chunker as `palace mine-convos`
 (one chunk per user turn and its reply), and a session ranks by
 its best chunk. The per-session rows are the usual LongMemEval granularity,
-for comparison with other systems.
+for comparison with other systems. The exchange-pair row is from 29 Nov 2026;
+R@1 was 0.915 before a November chunking fix moved one temporal question to
+second place.
+
+[docs/benchmarks.md](docs/benchmarks.md) has the full results: LongMemEval
+`s_cleaned` and `m_cleaned` with `recall_all` and evidence-turn recall,
+LoCoMo, and BEAM at 100K, 500K and 1M tokens.
 
 <details>
 <summary>Method and per-type results</summary>
@@ -839,14 +852,14 @@ for comparison with other systems.
   every gold session has to be in the top K.
 - **Hardware:** Windows, 16 threads.
 
-| Question type | Per session, `minilm-l6-v2` R@1 / R@5 | Exchange pairs, `q8` R@1 / R@5 |
+| Question type | Per session, `minilm-l6-v2` R@1 / R@5 (October) | Exchange pairs, `q8` R@1 / R@5 |
 |---|---:|---:|
 | knowledge-update | 0.944 / 1.000 | 0.958 / 1.000 |
 | multi-session | 0.909 / 0.983 | 0.909 / 0.992 |
 | single-session-assistant | 1.000 / 1.000 | 1.000 / 1.000 |
 | single-session-preference | 0.633 / 0.867 | 0.767 / 0.933 |
 | single-session-user | 0.922 / 1.000 | 0.984 / 1.000 |
-| temporal-reasoning | 0.858 / 0.976 | 0.858 / 0.976 |
+| temporal-reasoning | 0.858 / 0.976 | 0.850 / 0.976 |
 
 The `oracle` split only contains the gold sessions, so it checks the pipeline
 rather than measuring retrieval. Preference questions are the weakest
