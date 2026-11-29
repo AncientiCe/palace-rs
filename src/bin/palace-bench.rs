@@ -68,13 +68,9 @@ struct RunArgs {
     /// other than `redundancy` (the default) writes to <output_dir>/<model-id>-<mode>-<spread>/.
     #[arg(long, value_enum, default_value_t = SpreadArg::Redundancy)]
     spread: SpreadArg,
-    /// Experiment: stem keyword terms (Snowball English) in the index and
-    /// the query. Writes to <output_dir>/<model-id>-<mode>[-<spread>]-stem/.
-    #[arg(long)]
-    stem: bool,
     /// Ask every question of one shared haystack, the union of all their
     /// sessions; with --limit N, a palace of N questions' sessions. Writes to
-    /// <output_dir>/<model-id>-<mode>[-<spread>][-stem]-pool<N>/.
+    /// <output_dir>/<model-id>-<mode>[-<spread>]-pool<N>/.
     #[arg(long)]
     pool: bool,
 }
@@ -204,7 +200,6 @@ fn models(ids: &[String]) -> Result<Vec<&'static ModelSpec>> {
 
 #[cfg(feature = "benchmarks")]
 fn run(benchmark: &str, args: RunArgs) -> Result<()> {
-    palace::ranker::set_stemming(args.stem);
     let models = if args.bm25_only {
         vec![embedding_models::default_model()]
     } else {
@@ -224,9 +219,6 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
         };
         if args.spread != SpreadArg::Redundancy {
             dir_name = format!("{dir_name}-{}", args.spread.as_str());
-        }
-        if args.stem {
-            dir_name = format!("{dir_name}-stem");
         }
         if args.pool {
             let size = args

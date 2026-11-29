@@ -90,7 +90,6 @@ notify = { version = "8", default-features = false, features = ["macos_fsevent"]
 
 # HTTP client for remote MCP proxy mode (native-tls to match ort/hf-hub TLS stack)
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
-rust-stemmers = "1"
 
 [dev-dependencies]
 tempfile = "3"

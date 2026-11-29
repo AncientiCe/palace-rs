@@ -1389,7 +1389,7 @@ fn index_bm25_terms(conn: &Connection, drawer_id: &str, content: &str) -> Result
 /// and if this id was just replaced (`replace_file_drawers`'s upfront
 /// `DELETE FROM drawers`), `ON DELETE CASCADE` already cleared them.
 fn index_bm25_terms_fresh(conn: &Connection, drawer_id: &str, content: &str) -> Result<()> {
-    let terms = crate::ranker::index_terms(content);
+    let terms = crate::ranker::tokenize(content);
     let doc_len = terms.len() as i64;
     let mut counts: HashMap<String, i64> = HashMap::new();
     for term in terms {
