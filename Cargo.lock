@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "palace-rs"
-version = "0.20.12"
+version = "0.20.13"
 dependencies = [
  "anyhow",
  "blake3",

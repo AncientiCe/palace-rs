@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.13] - 2026-11-29
+
 ### Added
 
 - **Wider benchmark results in `docs/benchmarks.md`.** Besides LongMemEval
