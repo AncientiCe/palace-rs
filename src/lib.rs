@@ -102,6 +102,7 @@ pub mod remote;
 pub mod reranker;
 pub mod room_detector;
 pub mod searcher;
+pub mod slow_search;
 pub mod split;
 pub mod store;
 pub mod sweep;

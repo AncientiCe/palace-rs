@@ -123,6 +123,11 @@ enum Commands {
         /// The new name, or the existing wing to merge into
         to: String,
     },
+    /// Draft a report for the maintainer (nothing is sent by Palace)
+    Report {
+        #[command(subcommand)]
+        what: ReportKind,
+    },
     /// Open a pre-filled public GitHub discussion to share feedback (nothing is sent by Palace)
     Feedback {
         /// Print the link without opening a browser
@@ -349,6 +354,17 @@ enum Commands {
 }
 
 #[derive(Subcommand)]
+enum ReportKind {
+    /// Draft a GitHub issue about the last search slower than the target (counts and timings only)
+    #[command(name = "slow-search")]
+    SlowSearch {
+        /// Open the draft as a pre-filled GitHub issue; you read it and click Submit yourself
+        #[arg(long)]
+        submit: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum EmbeddingsAction {
     /// List available models
     List,
@@ -533,7 +549,7 @@ pub fn run() -> Result<()> {
                 std::process::exit(1);
             }
             let conn = crate::db::open(&db_path)?;
-            crate::searcher::search_and_print(
+            let timing = crate::searcher::search_and_print(
                 &conn,
                 &query_str,
                 wing.as_deref(),
@@ -541,6 +557,49 @@ pub fn run() -> Result<()> {
                 limit,
                 rerank,
             )?;
+            match crate::slow_search::note(&conn, &timing, jiff::Timestamp::now()) {
+                Ok(Some(hint)) => eprintln!("{}", crate::slow_search::cli_hint(&hint)),
+                Ok(None) => {}
+                Err(err) => warn!(error = %err, "failed to record a slow search"),
+            }
+        }
+
+        Commands::Report {
+            what: ReportKind::SlowSearch { submit },
+        } => {
+            let db_path = config.palace_db_path();
+            if !db_path.exists() {
+                println!("\n  No palace found. Run: palace init <dir> && palace mine <dir>\n");
+                return Ok(());
+            }
+            let conn = crate::db::open(&db_path)?;
+            let client = crate::feedback::last_client(&conn);
+            let info = crate::feedback::FeedbackInfo::current(config.profile(), client);
+            let Some(report) = crate::slow_search::draft(&conn, &db_path, &info)? else {
+                println!(
+                    "\n  No slow search recorded yet (none over {} ms). Nothing to report.\n",
+                    crate::slow_search::threshold_ms()
+                );
+                return Ok(());
+            };
+            let _ = crate::slow_search::mark_reported(&conn);
+            println!("\n  Draft GitHub issue. Palace has sent nothing.");
+            println!("  It holds counts, sizes and timings only: no queries, memory text, names or paths.\n");
+            println!("  Title: {}\n", report.title);
+            for line in report.environment.lines() {
+                println!("    {line}");
+            }
+            if submit {
+                let url = report.issue_url();
+                println!("\n  Opening the pre-filled issue. Read it, then click Submit on GitHub to post it.");
+                println!("\n  {url}\n");
+                if open_in_browser(&url).is_err() {
+                    println!("  Could not open a browser; copy the link above.");
+                }
+            } else {
+                println!("\n  To open it as a pre-filled GitHub issue you post yourself:");
+                println!("    palace report slow-search --submit\n");
+            }
         }
 
         Commands::WakeUp { wing } => {

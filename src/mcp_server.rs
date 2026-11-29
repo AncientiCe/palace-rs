@@ -13,7 +13,7 @@ use crate::config::PalaceConfig;
 use crate::dialect::AAAK_SPEC;
 use crate::knowledge_graph as kg;
 use crate::palace_graph;
-use crate::searcher::{search_memories_with, SearchOptions};
+use crate::searcher::SearchOptions;
 use crate::store::{
     add_drawer_with_id, check_duplicate, count_drawers, delete_drawer, diary_id, get_drawer,
     list_drawers, preference_search_filtered, room_counts, taxonomy, update_drawer_content,
@@ -919,14 +919,22 @@ fn tool_search(conn: &Connection, args: &Value) -> Value {
         // On unless the caller turns it off.
         context: args.get("context").is_none() || bool_arg(args, "context"),
     };
-    search_memories_with(
+    let (mut response, timing) = crate::searcher::search_memories_timed(
         conn,
         &query,
         wing.as_deref(),
         room.as_deref(),
         limit,
         options,
-    )
+    );
+    if response.get("error").is_none() {
+        match crate::slow_search::note(conn, &timing, jiff::Timestamp::now()) {
+            Ok(Some(hint)) => response["slow_search"] = hint,
+            Ok(None) => {}
+            Err(err) => warn!(error = %err, "Palace MCP: failed to record a slow search"),
+        }
+    }
+    response
 }
 
 fn tool_check_duplicate(conn: &Connection, args: &Value) -> Value {

@@ -1,0 +1,24 @@
+name: Slow search
+description: A search took longer than Palace's target. Filled in by `palace report slow-search --submit`.
+title: "slow search: "
+labels: ["performance"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This issue is public. The environment block below
+        holds counts, sizes and timings only; Palace never adds queries, memory
+        text, wing or room names, or paths. Edit or remove anything you like.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Filled in by `palace report slow-search --submit`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Optional. Does it happen every time, after a big mine, on a slow disk? Leave out anything private.
