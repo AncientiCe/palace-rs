@@ -169,6 +169,7 @@ fn run_benchmark_processes_multiple_questions_in_bm25_only_mode() {
         include_abstention: false,
         vector_cache_dir: None,
         research_dump: false,
+        spread: palace::ranker::Spread::Source,
     })
     .expect("benchmark should run end-to-end in bm25-only mode");
 
@@ -226,6 +227,7 @@ fn chunked_mode_ranks_each_session_once_by_its_best_chunk() {
         include_abstention: false,
         vector_cache_dir: None,
         research_dump: false,
+        spread: palace::ranker::Spread::Source,
     })
     .expect("chunked benchmark should run");
 
@@ -293,6 +295,7 @@ fn exchange_mode_chunks_sessions_the_way_the_conversation_miner_does() {
         include_abstention: false,
         vector_cache_dir: None,
         research_dump: false,
+        spread: palace::ranker::Spread::Source,
     })
     .expect("exchange benchmark should run");
 

@@ -11,6 +11,8 @@ use palace::benchmarks::{
 #[cfg(feature = "benchmarks")]
 use palace::embedding_models::{self, ModelSpec};
 #[cfg(feature = "benchmarks")]
+use palace::ranker::Spread;
+#[cfg(feature = "benchmarks")]
 use std::path::PathBuf;
 
 #[cfg(feature = "benchmarks")]
@@ -62,6 +64,41 @@ struct RunArgs {
     /// distinct drawer text, for replaying the ranker offline.
     #[arg(long)]
     research_dump: bool,
+    /// Which lower drawers lose the source decay for a higher one. A value
+    /// other than `source` writes to <output_dir>/<model-id>-<mode>-<spread>/.
+    #[arg(long, value_enum, default_value_t = SpreadArg::Source)]
+    spread: SpreadArg,
+}
+
+#[cfg(feature = "benchmarks")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum SpreadArg {
+    /// Every later drawer of the same source (the shipped rule).
+    Source,
+    /// Only other parts of the same exchange.
+    Exchange,
+    /// Parts of the same exchange, and other drawers of the source by how
+    /// much they repeat a higher one.
+    Redundancy,
+}
+
+#[cfg(feature = "benchmarks")]
+impl SpreadArg {
+    fn spread(self) -> Spread {
+        match self {
+            SpreadArg::Source => Spread::Source,
+            SpreadArg::Exchange => Spread::Exchange,
+            SpreadArg::Redundancy => Spread::Redundancy,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            SpreadArg::Source => "source",
+            SpreadArg::Exchange => "exchange",
+            SpreadArg::Redundancy => "redundancy",
+        }
+    }
 }
 
 #[cfg(feature = "benchmarks")]
@@ -132,6 +169,13 @@ enum Command {
         /// Output canonical JSONL.
         output: PathBuf,
     },
+    /// Convert LoCoMo's locomo10.json to canonical JSONL, run with `beam`.
+    PrepareLocomo {
+        /// locomo10.json from snap-research/locomo.
+        input: PathBuf,
+        /// Output canonical JSONL.
+        output: PathBuf,
+    },
 }
 
 #[cfg(feature = "benchmarks")]
@@ -163,12 +207,15 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
         } else {
             model.id
         };
-        let output_dir = if args.chunking == Chunking::Session {
-            args.output_dir.join(name)
+        let mut dir_name = if args.chunking == Chunking::Session {
+            name.to_string()
         } else {
-            args.output_dir
-                .join(format!("{name}-{}", args.chunking.as_str()))
+            format!("{name}-{}", args.chunking.as_str())
         };
+        if args.spread != SpreadArg::Source {
+            dir_name = format!("{dir_name}-{}", args.spread.as_str());
+        }
+        let output_dir = args.output_dir.join(dir_name);
         let summary = run_benchmark(&RunOptions {
             benchmark: benchmark.to_string(),
             input_path: args.input.clone(),
@@ -181,6 +228,7 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
             include_abstention: args.include_abstention,
             vector_cache_dir: args.vector_cache.clone(),
             research_dump: args.research_dump,
+            spread: args.spread.spread(),
         })?;
         println!("{}", serde_json::to_string_pretty(&summary)?);
         summaries.push(summary);
@@ -274,6 +322,16 @@ fn main() -> Result<()> {
             let (texts, dim) = palace::benchmarks::embed_file(model, &input, &output, queries)?;
             println!(
                 "Embedded {texts} texts ({dim} dimensions) into {}",
+                output.display()
+            );
+        }
+        Command::PrepareLocomo { input, output } => {
+            let raw = std::fs::read_to_string(&input)?;
+            let canonical = palace::evidence::convert_locomo(&raw)?;
+            std::fs::write(&output, &canonical)?;
+            println!(
+                "Wrote {} LoCoMo questions to {}",
+                canonical.lines().count(),
                 output.display()
             );
         }

@@ -76,6 +76,8 @@ pub mod embedding_eval;
 pub mod embedding_migration;
 pub mod embedding_models;
 pub mod entity_detector;
+#[cfg(feature = "benchmarks")]
+pub mod evidence;
 pub mod export;
 pub mod feedback;
 pub mod gain;

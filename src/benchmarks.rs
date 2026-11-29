@@ -12,7 +12,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::embedding_models::ModelSpec;
-use crate::ranker::{hybrid_search_with, RankOptions};
+use crate::evidence::{score_turns, EvidenceTurn, TurnScores, TurnSummary};
+use crate::ranker::{hybrid_search_with, RankOptions, Spread};
 use crate::store::{add_drawer_with_id, DrawerFilter, VectorSource};
 
 const TOP_K: usize = 10;
@@ -217,6 +218,9 @@ pub struct BenchmarkInstance {
     pub conversation_id: Option<String>,
     pub sessions: Vec<BenchmarkSession>,
     pub answer_session_ids: Vec<String>,
+    /// The annotated turns that hold the answer, for evidence-turn recall.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_turns: Vec<EvidenceTurn>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,6 +363,9 @@ pub struct BenchmarkSummary {
     pub returned_tokens_at_10: f64,
     #[serde(skip)]
     returned_tokens_sum: (usize, usize),
+    /// Evidence-turn recall over the questions that cite their turns.
+    #[serde(default)]
+    pub turns: TurnSummary,
     pub per_question_type: BTreeMap<String, TypeSummary>,
 }
 
@@ -391,6 +398,7 @@ impl BenchmarkSummary {
             returned_tokens_at_5: 0.0,
             returned_tokens_at_10: 0.0,
             returned_tokens_sum: (0, 0),
+            turns: TurnSummary::default(),
             per_question_type: BTreeMap::new(),
         }
     }
@@ -479,6 +487,8 @@ pub struct RunOptions {
     /// `research_texts.jsonl` in the output directory. With the vector cache
     /// this is everything an offline replay of the ranker needs.
     pub research_dump: bool,
+    /// Which drawers lose `source_decay` for a higher-ranked one.
+    pub spread: Spread,
 }
 
 /// Writers behind [`RunOptions::research_dump`].
@@ -649,6 +659,9 @@ struct CaseOutput {
     drawer_view_without_source_decay: Option<DrawerView>,
     returned_tokens_at_5: usize,
     returned_tokens_at_10: usize,
+    /// Evidence-turn recall, when the question cites its turns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turns: Option<TurnScores>,
     ingest_ms: u128,
     query_ms: u128,
     drawer_count: usize,
@@ -721,6 +734,7 @@ pub fn parse_longmemeval(raw: &str, include_abstention: bool) -> Result<Vec<Benc
             conversation_id: None,
             sessions,
             answer_session_ids,
+            evidence_turns: crate::evidence::longmemeval_turns(&value),
         });
     }
 
@@ -898,6 +912,9 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
                     if let Some(view) = &case.drawer_view_without_source_decay {
                         summary.drawer_view_without_source_decay.add(view);
                     }
+                    if let Some(turns) = &case.turns {
+                        summary.turns.record(&instance.question_type, turns);
+                    }
                 } else {
                     summary.unscored_questions += 1;
                 }
@@ -921,6 +938,7 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
                     drawer_view_without_source_decay: None,
                     returned_tokens_at_5: 0,
                     returned_tokens_at_10: 0,
+                    turns: None,
                     ingest_ms: 0,
                     query_ms: 0,
                     drawer_count: 0,
@@ -1150,6 +1168,7 @@ fn run_case(
             .as_deref()
             .and_then(parse_dataset_date)
             .unwrap_or_else(jiff::Timestamp::now),
+        spread: options.spread,
         ..RankOptions::default()
     };
     let results = hybrid_search_with(
@@ -1197,6 +1216,17 @@ fn run_case(
     } else {
         None
     };
+
+    let ranked_texts: Vec<(&str, &str)> = results
+        .iter()
+        .filter_map(|result| {
+            Some((
+                source_to_session.get(&result.drawer.source_file)?.as_str(),
+                result.drawer.text.as_str(),
+            ))
+        })
+        .collect();
+    let turns = score_turns(&instance.evidence_turns, &ranked_texts);
 
     let chunks = results
         .iter()
@@ -1249,6 +1279,7 @@ fn run_case(
         drawer_view_without_source_decay,
         returned_tokens_at_5,
         returned_tokens_at_10,
+        turns,
         ingest_ms,
         query_ms,
         drawer_count: drawers.len(),
@@ -1326,6 +1357,23 @@ fn parse_beam_instance(value: &Value, line_index: usize) -> Result<BenchmarkInst
         anyhow::bail!("BEAM instance missing sessions/chat");
     };
 
+    // BEAM and LoCoMo canonical files cite their evidence turns.
+    let evidence_turns = value
+        .get("answer_turns")
+        .and_then(Value::as_array)
+        .map(|turns| {
+            turns
+                .iter()
+                .filter_map(|turn| {
+                    Some(EvidenceTurn {
+                        session_id: string_field(turn, "session_id")?,
+                        content: string_field(turn, "content")?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     Ok(BenchmarkInstance {
         question_id,
         question_type,
@@ -1334,6 +1382,7 @@ fn parse_beam_instance(value: &Value, line_index: usize) -> Result<BenchmarkInst
         conversation_id,
         sessions,
         answer_session_ids,
+        evidence_turns,
     })
 }
 
