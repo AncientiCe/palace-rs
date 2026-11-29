@@ -80,7 +80,30 @@ pub struct RankOptions {
     /// Give keyword matches outside those drawers their real cosine instead
     /// of 0. Every drawer's cosine is computed anyway; this keeps it.
     pub keyword_match_cosine: bool,
+    /// Which drawers lose `source_decay` for a higher-ranked one.
+    pub spread: Spread,
 }
+
+/// Which lower-ranked drawers `source_decay` applies to. `Exchange` and
+/// `Redundancy` change only conversation exchanges; other drawers keep the
+/// `Source` rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Spread {
+    /// Every later drawer of the same source, once per earlier one.
+    Source,
+    /// Only other parts of the same exchange (same source, same first line):
+    /// a long reply split in pieces. Other drawers of a source keep their
+    /// score.
+    Exchange,
+    /// As `Exchange`, plus other drawers of the same source in proportion to
+    /// how much they repeat a higher one: decay to the power of their cosine.
+    #[default]
+    Redundancy,
+}
+
+/// How many of the best drawers `Spread::Exchange` and
+/// `Spread::Redundancy` place one by one; the rest keep the order they reach.
+const SPREAD_DEPTH: usize = 60;
 
 impl Default for RankOptions {
     fn default() -> Self {
@@ -91,6 +114,7 @@ impl Default for RankOptions {
             source_decay: SOURCE_DECAY,
             vector_depth: None,
             keyword_match_cosine: true,
+            spread: Spread::Redundancy,
         }
     }
 }
@@ -308,7 +332,40 @@ pub fn hybrid_search_with(
     let mut results: Vec<_> = by_id.into_values().collect();
     add_source_evidence(&mut results, options.source_weight);
     sort_by_score(&mut results);
-    spread_sources(&mut results, options.source_decay);
+    match options.spread {
+        Spread::Source => spread_sources(&mut results, options.source_decay),
+        Spread::Exchange => spread_by_overlap(&mut results, options.source_decay, |a, b| {
+            if !(is_exchange(a) && is_exchange(b)) {
+                return 1.0;
+            }
+            f64::from(u8::from(same_exchange(a, b)))
+        }),
+        Spread::Redundancy => {
+            // Vectors are only needed to compare conversation exchanges.
+            let has_exchanges = results.iter().take(SPREAD_DEPTH).any(is_exchange);
+            let vectors = if query_vec.is_some() && has_exchanges {
+                let ids: Vec<&str> = results
+                    .iter()
+                    .take(SPREAD_DEPTH)
+                    .map(|result| result.drawer.id.as_str())
+                    .collect();
+                crate::store::drawer_vectors(conn, source, &ids)?
+            } else {
+                HashMap::new()
+            };
+            spread_by_overlap(&mut results, options.source_decay, |a, b| {
+                if !(is_exchange(a) && is_exchange(b)) || same_exchange(a, b) {
+                    return 1.0;
+                }
+                match (vectors.get(&a.drawer.id), vectors.get(&b.drawer.id)) {
+                    (Some(va), Some(vb)) => {
+                        f64::from(crate::embedder::cosine_similarity(va, vb)).max(0.0)
+                    }
+                    _ => 0.0,
+                }
+            });
+        }
+    }
     for result in &mut results {
         result.drawer.similarity = (result.combined * 1000.0).round() / 1000.0;
     }
@@ -402,11 +459,14 @@ fn add_source_evidence(results: &mut [HybridResult], weight: f64) {
     }
 }
 
+/// Best first; equal scores by drawer id, so a search returns the same order
+/// every time (candidates are gathered in a hash map, whose order varies).
 fn sort_by_score(results: &mut [HybridResult]) {
     results.sort_by(|a, b| {
         b.combined
             .partial_cmp(&a.combined)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.drawer.id.cmp(&b.drawer.id))
     });
 }
 
@@ -429,6 +489,69 @@ fn spread_sources(results: &mut [HybridResult], decay: f64) {
         result.repeat_discount = result.combined * (1.0 - decay.powi(*earlier));
         result.combined -= result.repeat_discount;
         *earlier += 1;
+    }
+    sort_by_score(results);
+}
+
+/// True for a drawer the conversation miner cut: a user turn written as a
+/// `> ` line, then the reply. The exchange and redundancy rules apply only
+/// to these; chunks of mined files and filed memories spread as the source
+/// rule spreads them, so one file still can't fill the results.
+fn is_exchange(result: &HybridResult) -> bool {
+    result.drawer.text.starts_with("> ")
+}
+
+/// True when `a` and `b` are parts of one exchange: the same source and the
+/// same first line (the user turn every part of a split reply repeats).
+fn same_exchange(a: &HybridResult, b: &HybridResult) -> bool {
+    !a.drawer.source_file.is_empty()
+        && a.drawer.source_file == b.drawer.source_file
+        && a.drawer.text.lines().next() == b.drawer.text.lines().next()
+}
+
+/// Place the best `SPREAD_DEPTH` drawers one at a time. After each, every
+/// drawer of the same source still waiting keeps `decay` to the power of
+/// `overlap(placed, waiting)` of its score: 1 for a full repeat, 0 for none.
+/// `results` arrive best first and leave best first. Drawers without a
+/// source file are left alone.
+fn spread_by_overlap(
+    results: &mut [HybridResult],
+    decay: f64,
+    overlap: impl Fn(&HybridResult, &HybridResult) -> f64,
+) {
+    if !(0.0..1.0).contains(&decay) {
+        return;
+    }
+    let before: Vec<f64> = results.iter().map(|result| result.combined).collect();
+    let mut waiting: Vec<bool> = vec![true; results.len()];
+    for _ in 0..SPREAD_DEPTH.min(results.len()) {
+        let mut next: Option<usize> = None;
+        for (index, result) in results.iter().enumerate() {
+            if waiting[index] && next.is_none_or(|best| result.combined > results[best].combined) {
+                next = Some(index);
+            }
+        }
+        let Some(placed) = next else {
+            break;
+        };
+        waiting[placed] = false;
+        if results[placed].drawer.source_file.is_empty() {
+            continue;
+        }
+        for index in 0..results.len() {
+            if !waiting[index]
+                || results[index].drawer.source_file != results[placed].drawer.source_file
+            {
+                continue;
+            }
+            let share = overlap(&results[placed], &results[index]);
+            if share > 0.0 {
+                results[index].combined *= decay.powf(share);
+            }
+        }
+    }
+    for (result, before) in results.iter_mut().zip(before) {
+        result.repeat_discount = before - result.combined;
     }
     sort_by_score(results);
 }
