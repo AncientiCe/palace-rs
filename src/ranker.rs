@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::embedding_models::ModelSpec;
 use crate::store::{get_drawer, vector_search_in, DrawerFilter, SearchResult, VectorSource};
@@ -561,7 +562,7 @@ fn bm25_scores(
     query: &str,
     filter: &DrawerFilter,
 ) -> Result<HashMap<String, f64>> {
-    let terms = tokenize(query);
+    let terms = index_terms(query);
     if terms.is_empty() {
         return Ok(HashMap::new());
     }
@@ -886,6 +887,35 @@ fn contains_at_word_start(text: &str, term: &str) -> bool {
             .next_back()
             .is_none_or(|ch| !ch.is_alphanumeric())
     })
+}
+
+/// Experiment switch: stem the keyword index and query terms (Snowball
+/// English). Process-wide and off by default; set it before any drawer is
+/// indexed, since stored terms are not rewritten.
+static STEMMING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_stemming(on: bool) {
+    STEMMING.store(on, Ordering::Relaxed);
+}
+
+/// The terms BM25 indexes and searches: `tokenize`, stemmed when
+/// `set_stemming` is on. Words with digits or non-ASCII letters are kept.
+pub(crate) fn index_terms(text: &str) -> Vec<String> {
+    let terms = tokenize(text);
+    if !STEMMING.load(Ordering::Relaxed) {
+        return terms;
+    }
+    let stemmer = rust_stemmers::Stemmer::create(rust_stemmers::Algorithm::English);
+    terms
+        .into_iter()
+        .map(|term| {
+            if term.chars().all(|ch| ch.is_ascii_alphabetic()) {
+                stemmer.stem(&term).into_owned()
+            } else {
+                term
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn tokenize(text: &str) -> Vec<String> {
