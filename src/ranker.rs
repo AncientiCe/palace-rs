@@ -718,11 +718,6 @@ fn coding_agent_boost(query: &str, text: &str, room: &str) -> f64 {
             "user want",
             "user like",
             "feel about",
-            "interface style",
-            "public interface",
-            "shape",
-            "retrieval results",
-            "explain themselves",
         ],
         &[
             "prefer",
@@ -731,10 +726,6 @@ fn coding_agent_boost(query: &str, text: &str, room: &str) -> f64 {
             "does not want",
             "values",
             "my style",
-            "source-grounded",
-            "score provenance",
-            "public api",
-            "public apis",
         ],
         &["preference", "preferences"],
         0.15,
@@ -755,50 +746,12 @@ fn coding_agent_boost(query: &str, text: &str, room: &str) -> f64 {
     if query_asks_about_prefs && text_is_preference {
         boost += 0.10;
     }
-    if query_lower.contains("cli") && text_lower.contains("cli command") {
-        boost += 0.08;
-    }
-    if query_lower.contains("adding cli") && text_lower.contains("avoid new cli") {
-        boost += 0.20;
-    }
-    if query_lower.contains("grep") && text_lower.contains("grep") {
-        boost += 0.08;
-    }
-    if (query_lower.contains("proof") || query_lower.contains("visibility advice"))
-        && text_lower.contains("proof from practical evaluations")
-    {
-        boost += 0.16;
-    }
     boost += intent_boost(
         &query_lower,
         &text_lower,
         &room_lower,
-        &[
-            "current",
-            "changed",
-            "now",
-            "last",
-            "before",
-            "direction",
-            "proof",
-            "proves",
-            "priority",
-            "release theme",
-            "0.2.0",
-        ],
-        &[
-            "current",
-            "changed",
-            "now",
-            "from",
-            "to",
-            "direction",
-            "proof priority",
-            "eval suite",
-            "release theme",
-            "0.2.0",
-            "agent memory reliability",
-        ],
+        &["current", "changed", "now", "last", "before", "direction"],
+        &["current", "changed", "now", "from", "to", "direction"],
         &["current", "temporal"],
         0.12,
     );

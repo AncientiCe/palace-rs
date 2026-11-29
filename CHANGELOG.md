@@ -38,6 +38,12 @@ This Rust implementation uses its own `0.x` version track.
   unchanged. Mined files and filed memories spread as before, so one file
   still can't fill the results. `RankOptions` has a new `spread` field
   (`Spread::Redundancy` by default; `Spread::Source` is the old rule).
+- **No more ranking phrases taken from the coding-agent eval.** The ranker
+  boosted a handful of phrases copied from that eval's own questions
+  ("explain themselves", "proof priority", "release theme", "adding cli" and
+  others). They bought one of its 51 questions with embeddings and three
+  keyword-only, and nothing anywhere else. Its published scores are now
+  untuned: 0.882 / 1.000 with the default model, 0.804 / 0.961 keyword-only.
 
 ### Fixed
 

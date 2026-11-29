@@ -64,8 +64,10 @@ fn coding_agent_memory_eval_has_stable_recall() {
         "coding-agent eval: recall@1={recall_at_1:.3} recall@5={recall_at_5:.3} failures={failures:?}"
     );
 
+    // Floors are the untuned keyword-only scores (41 and 49 of 51): the ranker
+    // has no phrases taken from these questions.
     assert!(
-        recall_at_1 >= 0.86,
+        recall_at_1 >= 0.80,
         "recall@1 too low: {recall_at_1:.3}; first_top1_misses={:?}",
         top1_misses
             .iter()
@@ -79,5 +81,5 @@ fn coding_agent_memory_eval_has_stable_recall() {
             })
             .collect::<Vec<_>>()
     );
-    assert!(recall_at_5 >= 0.98, "recall@5 too low: {recall_at_5:.3}");
+    assert!(recall_at_5 >= 0.96, "recall@5 too low: {recall_at_5:.3}");
 }

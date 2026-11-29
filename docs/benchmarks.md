@@ -202,39 +202,41 @@ did we choose bundled sqlite?" or "what clippy command should I run?".
 
 | Model | R@1 | R@5 |
 |---|---:|---:|
-| `minilm-l6-v2-q8` (default) | 0.902 | 1.000 |
-| `minilm-l6-v2` | 0.902 | 1.000 |
-| Keyword-only | 0.863 | 1.000 |
+| `minilm-l6-v2-q8` (default) | 0.882 | 1.000 |
+| `minilm-l6-v2` | 0.882 | 1.000 |
+| Keyword-only | 0.804 | 0.961 |
 
 ```bash
 cargo test --test coding_agent_eval -- --nocapture
 ```
 
-The ranker's coding-agent boosts include a few phrases taken from this eval's
-questions. They have no effect on LongMemEval or on real-palace probes.
-
-Measured 29 Nov 2026. The default model scored 0.922 at R@1 until 20 Nov,
-when keyword matches outside the closest drawers started keeping their real
-cosine instead of 0: one preference question now ranks a near-identical
-drawer first.
+Measured 29 Nov 2026, untuned. The ranker used to carry a few phrases taken
+from this eval's questions; with them it scored 0.902 (default model) and
+0.863 (keyword-only), so they bought one and three of the 51 questions and
+nothing outside this eval. They were removed. Before 20 Nov the default
+model scored 0.922 with them; that day keyword matches outside the closest
+drawers started keeping their real cosine instead of 0, and one preference
+question now ranks a near-identical drawer first.
 
 ## Embedding model bake-off
 
 Every [embedding model](../README.md#embedding-models) on the coding-agent
-eval, on 200 known-item probes from a real 14,284-drawer palace (400 drawers
-sampled), and on speed. Measured 29 Nov 2026.
+eval, on 200 known-item probes from a real palace of about 14,300 drawers
+(400 drawers sampled), and on speed. Measured 29 Nov 2026, untuned ranking.
+The probes are sampled from a live palace, so they shift a little as it
+grows.
 
 | Model | Coding eval R@1 / R@5 | Palace probes R@1 / R@5 | Indexing | Query p95 |
 |---|---:|---:|---:|---:|
-| `minilm-l6-v2-q8` (default) | **0.902** / 1.000 | 0.925 / 0.990 | **123 drawers/s** | **2.3 ms** |
-| `minilm-l6-v2` | **0.902** / 1.000 | 0.920 / 0.990 | 118 drawers/s | 2.5 ms |
-| `bge-small` | 0.882 / 1.000 | 0.940 / 0.990 | 66 drawers/s | 6.2 ms |
-| `bge-small-q8` | 0.882 / 1.000 | **0.950** / 0.990 | 67 drawers/s | 5.4 ms |
-| `bge-base-q8` | 0.882 / 1.000 | 0.930 / **0.995** | 36 drawers/s | 7.5 ms |
+| `minilm-l6-v2-q8` (default) | **0.882** / 1.000 | 0.890 / 0.985 | **152 drawers/s** | **2.0 ms** |
+| `minilm-l6-v2` | **0.882** / 1.000 | 0.900 / 0.985 | 128 drawers/s | 2.4 ms |
+| `bge-small` | 0.843 / 1.000 | **0.920** / 0.985 | 59 drawers/s | 6.7 ms |
+| `bge-small-q8` | 0.843 / 1.000 | 0.915 / 0.985 | 69 drawers/s | 5.7 ms |
+| `bge-base-q8` | 0.843 / 1.000 | 0.915 / 0.985 | 37 drawers/s | 6.8 ms |
 
-On real-palace probes the BGE models are slightly ahead at R@1 (3 to 5 more
-of the 200 probes); on the coding eval MiniLM is ahead, and it indexes about
-twice as fast.
+On real-palace probes the BGE models are slightly ahead at R@1 (3 to 6 more
+of the 200 probes); on the coding eval MiniLM is ahead by two questions, and
+it indexes about twice as fast.
 
 ```bash
 PALACE_RUN_BAKEOFF=1 PALACE_BAKEOFF_DB=~/.palace/palace/palace.db \

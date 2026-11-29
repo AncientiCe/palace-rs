@@ -753,26 +753,20 @@ The test reports `recall@1` and `recall@5`, and fails if retrieval drops below
 a fixed threshold. It answers the question that matters: can a coding agent
 find the right project context when it needs it?
 
-**This eval is partly tuned, on purpose.** The ranker's coding-agent boosts
-include a handful of phrases taken from the eval's own questions (such as
-"explain themselves", "proof priority" and "release theme"), so the tuned
-scores here and in the bake-off below are higher than general ranking alone
-would give. We keep them until general improvements reach the same numbers, then
-remove them. With the phrases, as measured on 29 Nov; without them, as
-measured on 25 Oct:
+**This eval is not tuned.** The ranker used to carry a handful of phrases
+taken from the eval's own questions (such as "explain themselves", "proof
+priority" and "release theme"); they are gone, and these are the scores
+without them:
 
-| Mode | With the eval phrases (tuned) R@1 / R@5 | Without them R@1 / R@5 (25 Oct) |
-|---|---:|---:|
-| Keyword-only (this test) | 0.863 / 1.000 | 0.804 / 0.961 |
-| `minilm-l6-v2` | 0.902 / 1.000 | 0.902 / 1.000 |
-| `minilm-l6-v2-q8` | 0.902 / 1.000 | 0.902 / 1.000 |
+| Mode | R@1 / R@5 |
+|---|---:|
+| Keyword-only (this test) | 0.804 / 0.961 |
+| `minilm-l6-v2` | 0.882 / 1.000 |
+| `minilm-l6-v2-q8` | 0.882 / 1.000 |
 
-`minilm-l6-v2-q8` scored 0.922 with the phrases until 20 Nov, when keyword
-matches outside the closest drawers started keeping their real cosine instead
-of 0: one preference question now ranks a near-identical drawer first.
-
-The phrases have no effect outside this eval: real-palace probes and every
-per-session LongMemEval ranking are identical with and without them.
+With the phrases the eval scored 0.863 keyword-only and 0.902 with
+`minilm-l6-v2-q8`: they bought three questions and one question of the 51,
+and nothing outside this eval.
 
 ### Embedding model bake-off
 
@@ -786,24 +780,25 @@ PALACE_RUN_BAKEOFF=1 PALACE_BAKEOFF_DB=~/.palace/palace/palace.db \
   cargo test --release --test embedding_bakeoff -- --nocapture
 ```
 
-| Model | Coding eval R@1 / R@5 (tuned) | Palace probes R@1 / R@5 | Indexing | Query p95 |
+| Model | Coding eval R@1 / R@5 | Palace probes R@1 / R@5 | Indexing | Query p95 |
 |---|---:|---:|---:|---:|
-| `minilm-l6-v2-q8` (default) | **0.902** / 1.000 | 0.925 / 0.990 | **123 drawers/s** | **2.3 ms** |
-| `minilm-l6-v2` | **0.902** / 1.000 | 0.920 / 0.990 | 118 drawers/s | 2.5 ms |
-| `bge-small` | 0.882 / 1.000 | 0.940 / 0.990 | 66 drawers/s | 6.2 ms |
-| `bge-small-q8` | 0.882 / 1.000 | **0.950** / 0.990 | 67 drawers/s | 5.4 ms |
-| `bge-base-q8` | 0.882 / 1.000 | 0.930 / **0.995** | 36 drawers/s | 7.5 ms |
+| `minilm-l6-v2-q8` (default) | **0.882** / 1.000 | 0.890 / 0.985 | **152 drawers/s** | **2.0 ms** |
+| `minilm-l6-v2` | **0.882** / 1.000 | 0.900 / 0.985 | 128 drawers/s | 2.4 ms |
+| `bge-small` | 0.843 / 1.000 | **0.920** / 0.985 | 59 drawers/s | 6.7 ms |
+| `bge-small-q8` | 0.843 / 1.000 | 0.915 / 0.985 | 69 drawers/s | 5.7 ms |
+| `bge-base-q8` | 0.843 / 1.000 | 0.915 / 0.985 | 37 drawers/s | 6.8 ms |
 
-Hybrid recall, 400 drawers sampled from a 14,284-drawer palace, Windows,
-16 threads, measured 29 Nov 2026. int8 models embed one text per call: their activation scales
+Hybrid recall, 400 drawers sampled from a palace of about 14,300 drawers,
+Windows, 16 threads, measured 29 Nov 2026. The probes are sampled from a live
+palace, so they shift a little as it grows. int8 models embed one text per call: their activation scales
 cover the whole batch, so batching would make a text's vector depend on its
-neighbours. On this palace's drawers q8 indexed slightly faster than fp32;
+neighbours. On this palace's drawers q8 indexed about 1.2x faster than fp32;
 on the longer drawers of the synthetic speed corpus it was about 1.7x faster
 (October). BGE ranks best with a 0.5 cosine floor and an even cosine/BM25
 split, which its registry entry carries. A model ships as non-experimental
 only if it matches MiniLM on the coding-agent eval, so the BGE models stay
 experimental for now. On real-palace probes they are slightly ahead at R@1
-(3 to 5 more of the 200 probes) and index about half as fast. `verify`
+(3 to 6 more of the 200 probes) and index about half as fast. `verify`
 measures the same thing on your own palace before it switches.
 
 ### LongMemEval
