@@ -72,6 +72,11 @@ struct RunArgs {
     /// the query. Writes to <output_dir>/<model-id>-<mode>[-<spread>]-stem/.
     #[arg(long)]
     stem: bool,
+    /// Ask every question of one shared haystack, the union of all their
+    /// sessions; with --limit N, a palace of N questions' sessions. Writes to
+    /// <output_dir>/<model-id>-<mode>[-<spread>][-stem]-pool<N>/.
+    #[arg(long)]
+    pool: bool,
 }
 
 #[cfg(feature = "benchmarks")]
@@ -223,6 +228,12 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
         if args.stem {
             dir_name = format!("{dir_name}-stem");
         }
+        if args.pool {
+            let size = args
+                .limit
+                .map_or_else(|| "all".to_string(), |limit| limit.to_string());
+            dir_name = format!("{dir_name}-pool{size}");
+        }
         let output_dir = args.output_dir.join(dir_name);
         let summary = run_benchmark(&RunOptions {
             benchmark: benchmark.to_string(),
@@ -237,6 +248,7 @@ fn run(benchmark: &str, args: RunArgs) -> Result<()> {
             vector_cache_dir: args.vector_cache.clone(),
             research_dump: args.research_dump,
             spread: args.spread.spread(),
+            pool: args.pool,
         })?;
         println!("{}", serde_json::to_string_pretty(&summary)?);
         summaries.push(summary);

@@ -170,6 +170,7 @@ fn run_benchmark_processes_multiple_questions_in_bm25_only_mode() {
         vector_cache_dir: None,
         research_dump: false,
         spread: palace::ranker::Spread::Source,
+        pool: false,
     })
     .expect("benchmark should run end-to-end in bm25-only mode");
 
@@ -189,6 +190,67 @@ fn run_benchmark_processes_multiple_questions_in_bm25_only_mode() {
     let summary_path = output_dir.join("longmemeval_summary.json");
     let summary_on_disk = fs::read_to_string(&summary_path).expect("reading summary output");
     assert!(summary_on_disk.contains("\"evaluated_questions\": 2"));
+}
+
+#[test]
+fn pooled_questions_search_one_shared_haystack() {
+    // q2 shares session s2 with q1, so the pool holds five sessions once.
+    let raw = serde_json::json!([
+        {
+            "question_id": "q1",
+            "question_type": "single-session-user",
+            "question": "Where did Maya move?",
+            "haystack_session_ids": ["s1", "s2", "s3"],
+            "haystack_dates": ["2025-01-01", "2025-01-02", "2025-01-03"],
+            "haystack_sessions": [
+                [{"role": "user", "content": "Maya moved to Lisbon last spring."}],
+                [{"role": "user", "content": "We discussed Rust async runtimes."}],
+                [{"role": "user", "content": "The weather forecast called for rain."}]
+            ],
+            "answer_session_ids": ["s1"]
+        },
+        {
+            "question_id": "q2",
+            "question_type": "knowledge-update",
+            "question": "What database did we switch to?",
+            "haystack_session_ids": ["a1", "s2", "a2"],
+            "haystack_dates": ["2025-02-01", "2025-01-02", "2025-02-02"],
+            "haystack_sessions": [
+                [{"role": "user", "content": "We are evaluating PostgreSQL."}],
+                [{"role": "user", "content": "We discussed Rust async runtimes."}],
+                [{"role": "user", "content": "We finally migrated everything to SQLite."}]
+            ],
+            "answer_session_ids": ["a2"]
+        }
+    ])
+    .to_string();
+    let tmp = tempfile::tempdir().expect("creating tempdir");
+    let input_path = tmp.path().join("longmemeval_pool.json");
+    fs::write(&input_path, raw).expect("writing fixture");
+
+    let summary = run_benchmark(&RunOptions {
+        benchmark: "longmemeval".to_string(),
+        input_path,
+        output_dir: tmp.path().join("out"),
+        limit: None,
+        bm25_only: true,
+        model: palace::embedding_models::default_model(),
+        chunking: Chunking::Session,
+        dump_chunks: 0,
+        include_abstention: false,
+        vector_cache_dir: None,
+        research_dump: false,
+        spread: palace::ranker::Spread::Source,
+        pool: true,
+    })
+    .expect("pooled benchmark should run");
+
+    assert_eq!(summary.drawers_indexed, 5, "each session is indexed once");
+    assert_eq!(summary.evaluated_questions, 2);
+    assert_eq!(
+        summary.hits_at_1, 2,
+        "each question still finds its own gold"
+    );
 }
 
 #[test]
@@ -228,6 +290,7 @@ fn chunked_mode_ranks_each_session_once_by_its_best_chunk() {
         vector_cache_dir: None,
         research_dump: false,
         spread: palace::ranker::Spread::Source,
+        pool: false,
     })
     .expect("chunked benchmark should run");
 
@@ -296,6 +359,7 @@ fn exchange_mode_chunks_sessions_the_way_the_conversation_miner_does() {
         vector_cache_dir: None,
         research_dump: false,
         spread: palace::ranker::Spread::Source,
+        pool: false,
     })
     .expect("exchange benchmark should run");
 

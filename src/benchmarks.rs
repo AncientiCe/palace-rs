@@ -489,6 +489,32 @@ pub struct RunOptions {
     pub research_dump: bool,
     /// Which drawers lose `source_decay` for a higher-ranked one.
     pub spread: Spread,
+    /// Ask every question of one shared haystack, the union of all their
+    /// sessions (each session id once), instead of each of its own: a
+    /// palace that grows with the number of questions.
+    pub pool: bool,
+}
+
+/// One haystack holding every session of `instances`, each session id once,
+/// in first-seen order.
+fn pooled_instance(instances: &[BenchmarkInstance]) -> BenchmarkInstance {
+    let mut seen = HashSet::new();
+    let sessions = instances
+        .iter()
+        .flat_map(|instance| instance.sessions.iter())
+        .filter(|session| seen.insert(session.session_id.clone()))
+        .cloned()
+        .collect();
+    BenchmarkInstance {
+        question_id: "pool".to_string(),
+        question_type: String::new(),
+        question: String::new(),
+        question_date: None,
+        conversation_id: Some("pool".to_string()),
+        sessions,
+        answer_session_ids: Vec::new(),
+        evidence_turns: Vec::new(),
+    }
 }
 
 /// Writers behind [`RunOptions::research_dump`].
@@ -868,14 +894,16 @@ pub fn run_benchmark(options: &RunOptions) -> Result<BenchmarkSummary> {
     } else {
         None
     };
+    let pool = options.pool.then(|| pooled_instance(&instances));
     let mut haystack: Option<(String, Haystack)> = None;
     let mut ingest_error: Option<anyhow::Error> = None;
     for (index, instance) in instances.iter().enumerate() {
-        let key = haystack_key(instance);
+        let source = pool.as_ref().unwrap_or(instance);
+        let key = haystack_key(source);
         let reusable = matches!(&haystack, Some((held, _)) if held == key);
         if !reusable {
             haystack = None;
-            match ingest_haystack(instance, options, &mut cache) {
+            match ingest_haystack(source, options, &mut cache) {
                 Ok(ingested) => {
                     summary.drawers_indexed += ingested.drawers.len();
                     summary.ingest_ms += ingested.ingest_ms;
