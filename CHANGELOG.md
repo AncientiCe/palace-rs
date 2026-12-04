@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.14] - 2026-12-04
+
 ### Added
 
 - **Slow searches can be reported.** When a search takes over 1 second
@@ -19,6 +21,11 @@ This Rust implementation uses its own `0.x` version track.
   quiets the hint until the next version. `PALACE_SLOW_SEARCH_DISABLED=1` (or
   `PALACE_FEEDBACK_DISABLED=1`) turns it off; `PALACE_SLOW_SEARCH_MS` moves the
   threshold.
+
+### Fixed
+
+- **Yanked dependency.** `pin-project-lite` moves from the yanked 0.2.17 to
+  0.2.19, so `cargo audit --deny warnings` passes again.
 
 ## [0.20.13] - 2026-11-29
 
