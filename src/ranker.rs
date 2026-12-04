@@ -6,7 +6,7 @@ use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 
 use crate::embedding_models::ModelSpec;
-use crate::store::{get_drawer, vector_search_in, DrawerFilter, SearchResult, VectorSource};
+use crate::store::{vector_search_in, DrawerFilter, SearchResult, VectorSource};
 use crate::time_query::TimeTarget;
 
 const BM25_K1: f64 = 1.5;
@@ -204,87 +204,82 @@ pub fn hybrid_search_with(
     let mut by_id: HashMap<String, HybridResult> = HashMap::new();
     // Every drawer's cosine, kept only for `keyword_match_cosine`.
     let mut cosines: HashMap<String, f64> = HashMap::new();
+    // The vector side's closest drawers, best first: either whole results
+    // (`vector_search_in`) or ids and cosines whose text is read below.
+    let mut closest: Vec<SearchResult> = Vec::new();
+    let mut closest_ids: Vec<(String, f64)> = Vec::new();
 
     if let Some(vec) = query_vec {
         let depth = options
             .vector_depth
             .unwrap_or_else(|| n_results.saturating_mul(4).max(20));
-        let closest = if options.keyword_match_cosine {
+        if options.keyword_match_cosine {
             let scores = crate::store::vector_scores_in(conn, vec, source, filter)?;
-            let mut closest = Vec::new();
-            for (id, sim) in scores.iter().take(depth) {
-                if let Some(drawer) = get_drawer(conn, id)? {
-                    closest.push(SearchResult {
-                        id: drawer.id,
-                        text: drawer.content,
-                        wing: drawer.wing,
-                        room: drawer.room,
-                        source_file: drawer.source_file,
-                        created_at: drawer.created_at,
-                        filed_at: drawer.filed_at,
-                        similarity: round_similarity(*sim),
-                    });
-                }
-            }
+            closest_ids = scores.iter().take(depth).cloned().collect();
             cosines = scores.into_iter().collect();
-            closest
         } else {
-            vector_search_in(conn, vec, source, filter, depth)?
-        };
-        for result in closest {
-            by_id.insert(
-                result.id.clone(),
-                HybridResult {
-                    drawer: result,
-                    cosine: 0.0,
-                    bm25: 0.0,
-                    coding_boost: 0.0,
-                    preference_match: 0.0,
-                    date_boost: 0.0,
-                    source_boost: 0.0,
-                    mined_discount: 0.0,
-                    repeat_discount: 0.0,
-                    rerank_score: None,
-                    combined: 0.0,
-                },
-            );
+            closest = vector_search_in(conn, vec, source, filter, depth)?;
         }
     }
 
-    for (drawer_id, score) in bm25_scores(conn, query, filter)? {
+    let bm25 = bm25_scores(conn, query, filter)?;
+
+    // Read the text of every candidate the vector side did not bring, in a
+    // few batched queries rather than one query per drawer.
+    let wanted: Vec<&str> = {
+        let mut seen: HashSet<&str> = closest.iter().map(|r| r.id.as_str()).collect();
+        let mut wanted = Vec::new();
+        for id in closest_ids
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .chain(bm25.keys().map(String::as_str))
+        {
+            if seen.insert(id) {
+                wanted.push(id);
+            }
+        }
+        wanted
+    };
+    let mut drawers = crate::store::get_drawers(conn, &wanted)?;
+
+    for (id, sim) in &closest_ids {
+        if let Some(drawer) = drawers.remove(id) {
+            closest.push(SearchResult {
+                id: drawer.id,
+                text: drawer.content,
+                wing: drawer.wing,
+                room: drawer.room,
+                source_file: drawer.source_file,
+                created_at: drawer.created_at,
+                filed_at: drawer.filed_at,
+                similarity: round_similarity(*sim),
+            });
+        }
+    }
+    for result in closest {
+        by_id.insert(result.id.clone(), candidate(result, 0.0));
+    }
+
+    for (drawer_id, score) in bm25 {
         if let Some(existing) = by_id.get_mut(&drawer_id) {
             existing.bm25 = score;
-        } else if let Some(drawer) = get_drawer(conn, &drawer_id)? {
+        } else if let Some(drawer) = drawers.remove(&drawer_id) {
             let similarity = cosines
                 .get(&drawer_id)
                 .copied()
                 .map(round_similarity)
                 .unwrap_or(0.0);
-            by_id.insert(
-                drawer_id,
-                HybridResult {
-                    drawer: SearchResult {
-                        id: drawer.id,
-                        text: drawer.content,
-                        wing: drawer.wing,
-                        room: drawer.room,
-                        source_file: drawer.source_file,
-                        created_at: drawer.created_at,
-                        filed_at: drawer.filed_at,
-                        similarity,
-                    },
-                    cosine: 0.0,
-                    bm25: score,
-                    coding_boost: 0.0,
-                    preference_match: 0.0,
-                    date_boost: 0.0,
-                    source_boost: 0.0,
-                    mined_discount: 0.0,
-                    repeat_discount: 0.0,
-                    rerank_score: None,
-                    combined: 0.0,
-                },
-            );
+            let result = SearchResult {
+                id: drawer.id,
+                text: drawer.content,
+                wing: drawer.wing,
+                room: drawer.room,
+                source_file: drawer.source_file,
+                created_at: drawer.created_at,
+                filed_at: drawer.filed_at,
+                similarity,
+            };
+            by_id.insert(drawer_id, candidate(result, score));
         }
     }
 
@@ -371,6 +366,24 @@ pub fn hybrid_search_with(
     }
     results.truncate(n_results);
     Ok(results)
+}
+
+/// A candidate with its drawer and BM25 score; every other score is filled
+/// in later.
+fn candidate(drawer: SearchResult, bm25: f64) -> HybridResult {
+    HybridResult {
+        drawer,
+        cosine: 0.0,
+        bm25,
+        coding_boost: 0.0,
+        preference_match: 0.0,
+        date_boost: 0.0,
+        source_boost: 0.0,
+        mined_discount: 0.0,
+        repeat_discount: 0.0,
+        rerank_score: None,
+        combined: 0.0,
+    }
 }
 
 /// Cosine rounded the way vector search reports it.
@@ -601,27 +614,44 @@ fn bm25_scores(
         }
         let idf = ((total_docs - doc_freq + 0.5) / (doc_freq + 0.5) + 1.0).ln();
 
-        let mut stmt = conn
-            .prepare(
-                "SELECT t.drawer_id, t.tf, s.doc_len
-                 FROM bm25_terms t
-                 JOIN bm25_doc_stats s ON s.drawer_id = t.drawer_id
-                 JOIN drawers d ON d.id = t.drawer_id
-                 WHERE t.term = ?1
-                   AND (?2 IS NULL OR d.wing = ?2)
-                   AND (?3 IS NULL OR d.room = ?3)",
-            )
-            .context("preparing BM25 score query")?;
-        let rows = stmt.query_map(
-            params![term, filter.wing.as_deref(), filter.room.as_deref()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)? as f64,
-                    row.get::<_, i64>(2)? as f64,
-                ))
-            },
-        )?;
+        // Without a wing or room filter the join to `drawers` only drops
+        // postings of deleted drawers, which the caller skips anyway, and it
+        // costs a lookup per posting.
+        let read = |row: &rusqlite::Row<'_>| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)? as f64,
+                row.get::<_, i64>(2)? as f64,
+            ))
+        };
+        let rows: Vec<rusqlite::Result<(String, f64, f64)>> =
+            if filter.wing.is_none() && filter.room.is_none() {
+                conn.prepare_cached(
+                    "SELECT t.drawer_id, t.tf, s.doc_len
+                     FROM bm25_terms t
+                     JOIN bm25_doc_stats s ON s.drawer_id = t.drawer_id
+                     WHERE t.term = ?1",
+                )
+                .context("preparing BM25 score query")?
+                .query_map(params![term], read)?
+                .collect()
+            } else {
+                conn.prepare_cached(
+                    "SELECT t.drawer_id, t.tf, s.doc_len
+                     FROM bm25_terms t
+                     JOIN bm25_doc_stats s ON s.drawer_id = t.drawer_id
+                     JOIN drawers d ON d.id = t.drawer_id
+                     WHERE t.term = ?1
+                       AND (?2 IS NULL OR d.wing = ?2)
+                       AND (?3 IS NULL OR d.room = ?3)",
+                )
+                .context("preparing BM25 score query")?
+                .query_map(
+                    params![term, filter.wing.as_deref(), filter.room.as_deref()],
+                    read,
+                )?
+                .collect()
+            };
 
         for row in rows {
             let (drawer_id, tf, doc_len) = row.context("reading BM25 row")?;
