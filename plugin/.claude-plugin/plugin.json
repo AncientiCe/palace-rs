@@ -1,7 +1,7 @@
 {
   "name": "palace",
   "displayName": "Palace",
-  "version": "0.20.14",
+  "version": "0.20.15",
   "description": "Local-first memory for Claude Code: the Palace MCP server plus hooks that recall memory as you work and nudge the agent to save it. Needs the palace binary on PATH.",
   "author": {
     "name": "AncientiCe",

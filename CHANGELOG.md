@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.15] - 2026-12-04
+
 ### Changed
 
 - **The slow-search hint needs 3 slow searches within 7 days.** One search
