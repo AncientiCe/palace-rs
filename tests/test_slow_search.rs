@@ -67,14 +67,47 @@ fn fast_search_records_nothing() {
     assert!(slow_search::last(&conn).unwrap().is_none());
 }
 
+/// Note a slow search and return its hint, if any.
+fn note(conn: &rusqlite::Connection, ms: u64, when: &str) -> Option<serde_json::Value> {
+    slow_search::note_with_threshold(conn, &slow(ms), at(when), 1000).unwrap()
+}
+
+#[test]
+fn one_or_two_slow_searches_are_not_enough() {
+    let conn = test_db();
+    assert!(note(&conn, 1400, "2026-11-29T12:00:00Z").is_none());
+    assert!(note(&conn, 1600, "2026-11-30T12:00:00Z").is_none());
+    assert_eq!(
+        slow_search::last(&conn).unwrap().unwrap().total_ms,
+        1600,
+        "each slow measurement is still kept for a report"
+    );
+}
+
+#[test]
+fn slow_searches_older_than_the_window_do_not_count() {
+    let conn = test_db();
+    assert!(note(&conn, 1400, "2026-11-20T12:00:00Z").is_none());
+    assert!(note(&conn, 1400, "2026-11-25T12:00:00Z").is_none());
+    // The first one is now over 7 days old: only two count.
+    assert!(note(&conn, 1400, "2026-11-27T12:00:01Z").is_none());
+    let hint = note(&conn, 1400, "2026-11-28T12:00:00Z").expect("three within 7 days");
+    assert_eq!(hint["slow_searches"], 3);
+}
+
 #[test]
 fn slow_search_hints_once_then_stays_quiet_for_a_week() {
     let conn = test_db();
+    assert!(note(&conn, 1200, "2026-11-29T10:00:00Z").is_none());
+    assert!(note(&conn, 1300, "2026-11-29T11:00:00Z").is_none());
     let first = at("2026-11-29T12:00:00Z");
     let hint = slow_search::note_with_threshold(&conn, &slow(1400), first, 1000)
         .unwrap()
-        .expect("first slow search hints");
+        .expect("third slow search within the week hints");
     assert_eq!(hint["total_ms"], 1400);
+    assert_eq!(hint["slow_searches"], 3);
+    assert_eq!(hint["window_days"], 7);
+    assert!(slow_search::cli_hint(&hint).contains("3 slow searches in 7 days"));
     let instruction = hint["instruction"].as_str().unwrap();
     assert!(instruction.contains("palace report slow-search"));
     assert!(instruction.contains("Never run `palace report slow-search --submit` yourself"));
@@ -92,22 +125,20 @@ fn slow_search_hints_once_then_stays_quiet_for_a_week() {
         "the latest slow measurement is still kept while quiet"
     );
 
-    let week_later = at("2026-12-06T12:00:01Z");
-    assert!(
-        slow_search::note_with_threshold(&conn, &slow(1500), week_later, 1000)
-            .unwrap()
-            .is_some()
-    );
+    // A week on, the 29 Nov searches have aged out; the 30 Nov one still counts,
+    // so two more are needed.
+    assert!(note(&conn, 1500, "2026-12-06T12:00:01Z").is_none());
+    let hint = note(&conn, 1500, "2026-12-06T13:00:00Z").expect("quiet week over");
+    assert_eq!(hint["slow_searches"], 3);
 }
 
 #[test]
 fn drafting_a_report_quiets_the_hint_for_this_version() {
     let conn = test_db();
     slow_search::mark_reported(&conn).unwrap();
-    let hint =
-        slow_search::note_with_threshold(&conn, &slow(3000), at("2026-11-29T12:00:00Z"), 1000)
-            .unwrap();
-    assert!(hint.is_none());
+    for hour in 10..13 {
+        assert!(note(&conn, 3000, &format!("2026-11-29T{hour}:00:00Z")).is_none());
+    }
     assert!(
         slow_search::last(&conn).unwrap().is_some(),
         "still recorded"
@@ -129,10 +160,14 @@ fn draft_holds_counts_and_timings_and_nothing_private() {
     let (response, timing) =
         search_memories_timed(&conn, SECRET_QUERY, Some(SECRET_WING), None, 5, options);
     assert!(response.get("error").is_none(), "search works: {response}");
-    // Force the real measurement over the line, whatever this machine's speed.
-    slow_search::note_with_threshold(&conn, &timing, at("2026-11-29T12:00:00Z"), 0)
-        .unwrap()
-        .expect("hint with a zero threshold");
+    // Force the real measurement over the line, whatever this machine's speed,
+    // as often as the hint needs.
+    let mut hint = None;
+    for _ in 0..slow_search::SLOW_COUNT {
+        hint = slow_search::note_with_threshold(&conn, &timing, at("2026-11-29T12:00:00Z"), 0)
+            .unwrap();
+    }
+    hint.expect("hint with a zero threshold");
 
     let report = slow_search::draft(&conn, std::path::Path::new("missing.db"), &info())
         .unwrap()

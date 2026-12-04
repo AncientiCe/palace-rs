@@ -478,7 +478,7 @@ Run `palace <command> --help` for every flag.
 | `palace doctor` | Check the binary, database, MCP configs, and rules |
 | `palace seed-adoption-facts` | Seed knowledge-graph facts that make agent recall measurable |
 | `palace feedback` | Open a pre-filled public GitHub discussion to share feedback (`--no-open` prints the link, `--done` pauses the reminder after you posted) |
-| `palace report slow-search` | Draft a GitHub issue about the last search over 1 s: counts, sizes and timings only (`--submit` opens it pre-filled; you post it yourself) |
+| `palace report slow-search` | Draft a GitHub issue about the latest search over 1 s: counts, sizes and timings only (`--submit` opens it pre-filled; you post it yourself) |
 
 **Adding memory**
 
@@ -896,9 +896,9 @@ convention question account for the difference.
   after 3 unanswered hints at most once a month. Set
   `PALACE_FEEDBACK_DISABLED=1` to never see the hint.
 - **Slow-search reports are drafts you post yourself.** When a search takes
-  over 1 second (after the model is loaded), Palace keeps that one
-  measurement locally and, at most once a week, suggests
-  `palace report slow-search`. That prints a draft issue with your Palace
+  over 1 second (after the model is loaded), Palace keeps that measurement
+  locally. Once 3 searches have been slow within 7 days, and at most once a
+  week, it suggests `palace report slow-search`. That prints a draft issue with your Palace
   version, OS, embedding model, drawer, wing and room counts, database size
   and the search's timings. It never includes queries, memory text, wing or
   room names, or paths. `--submit` opens it as a pre-filled GitHub issue that

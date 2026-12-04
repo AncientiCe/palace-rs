@@ -6,6 +6,14 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Changed
+
+- **The slow-search hint needs 3 slow searches within 7 days.** One search
+  over the threshold no longer brings it up, so a one-off spike (a virus scan,
+  a disk waking up, a mine running alongside) doesn't ask for a report. Each
+  slow measurement is still kept, and the hint still shows at most once a week.
+  The hint now says how many searches were slow.
+
 ## [0.20.14] - 2026-12-04
 
 ### Added
