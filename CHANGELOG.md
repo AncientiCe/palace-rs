@@ -6,6 +6,14 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Changed
+
+- **Search is faster.** Candidate drawers are now read in batches of 500
+  instead of one query per drawer, and BM25 no longer joins the drawers table
+  when no wing or room filter is set. Results are unchanged (205 probes on a
+  16.5k-drawer palace, same top 10 and scores); mean search time drops from
+  274 to 227 ms and p95 from 497 to 407 ms.
+
 ## [0.20.15] - 2026-12-04
 
 ### Changed
