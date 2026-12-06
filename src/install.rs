@@ -1026,8 +1026,58 @@ fn ensure_json_server(config: &mut Value, binary_path: &Path, format: McpFormat)
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| anyhow!("{key} must be a JSON object"))?;
-    servers.insert("palace".to_string(), format.server_entry(binary_path));
+    let entry = match servers.get("palace") {
+        Some(existing) if wrapped_palace_arg(existing, format).is_some() => {
+            rewrap_palace_entry(existing, binary_path, format)
+        }
+        _ => format.server_entry(binary_path),
+    };
+    servers.insert("palace".to_string(), entry);
     Ok(())
+}
+
+/// True when `text` names a palace binary (`palace` or `palace.exe`, any
+/// directory). Both separators count, so a Windows path is recognised on any
+/// host.
+fn is_palace_binary(text: &str) -> bool {
+    let name = text.rsplit(['/', '\\']).next().unwrap_or(text);
+    let stem = name
+        .len()
+        .checked_sub(4)
+        .filter(|&cut| name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".exe"))
+        .map_or(name, |cut| &name[..cut]);
+    stem.eq_ignore_ascii_case("palace")
+}
+
+/// Index of the palace binary in a server entry's `args` when the user starts
+/// palace through a wrapper (for example a launcher that hides the console
+/// window on Windows): `command` is not palace but one of the args is. Only
+/// formats with a string `command` plus an `args` array can be wrapped this way.
+fn wrapped_palace_arg(entry: &Value, format: McpFormat) -> Option<usize> {
+    if !matches!(
+        format,
+        McpFormat::McpServers | McpFormat::Zed | McpFormat::VscodeServers
+    ) {
+        return None;
+    }
+    let command = entry.get("command")?.as_str()?;
+    if is_palace_binary(command) {
+        return None;
+    }
+    entry
+        .get("args")?
+        .as_array()?
+        .iter()
+        .position(|arg| arg.as_str().is_some_and(is_palace_binary))
+}
+
+/// Keep a user's wrapper entry and only point its palace arg at `binary_path`.
+fn rewrap_palace_entry(existing: &Value, binary_path: &Path, format: McpFormat) -> Value {
+    let mut entry = existing.clone();
+    if let Some(index) = wrapped_palace_arg(existing, format) {
+        entry["args"][index] = json!(path_to_string(binary_path));
+    }
+    entry
 }
 
 fn write_if_changed(path: &Path, existing: Value, next: Value, dry_run: bool) -> Result<bool> {
@@ -1443,10 +1493,17 @@ fn read_configured_command(client: Client, path: &Path) -> Result<Option<String>
                 return Ok(None);
             }
             let config = read_json_config(path)?;
-            let command = config
+            let server = config
                 .get(format.servers_key())
-                .and_then(|servers| servers.get("palace"))
-                .and_then(|server| server.get("command"));
+                .and_then(|servers| servers.get("palace"));
+            // A wrapped entry starts palace through another program: report the
+            // palace binary it passes on, not the wrapper.
+            if let Some(index) = server.and_then(|s| wrapped_palace_arg(s, format)) {
+                return Ok(server
+                    .and_then(|s| s["args"][index].as_str())
+                    .map(String::from));
+            }
+            let command = server.and_then(|server| server.get("command"));
             // OpenCode stores the command as `[binary, "mcp"]`.
             let command = match command {
                 Some(Value::Array(parts)) => parts.first(),

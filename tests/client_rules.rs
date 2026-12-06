@@ -129,6 +129,78 @@ fn install_merges_into_existing_cursor_config() {
 }
 
 #[test]
+fn install_keeps_user_wrapper_around_palace_and_updates_its_path() {
+    let temp = TempDir::new().unwrap();
+    let cursor_dir = temp.path().join(".cursor");
+    fs::create_dir_all(&cursor_dir).unwrap();
+    // A launcher that hides the console window, pointing at an old install.
+    let old_binary = r"C:\old\palace\bin\palace.exe";
+    let existing = serde_json::json!({
+        "mcpServers": { "palace": {
+            "command": "C:/Python314/pythonw.exe",
+            "args": ["-I", "-S", "C:/hooks/run-hidden.pyw", old_binary, "mcp"],
+            "env": { "KEEP": "1" }
+        }}
+    });
+    fs::write(cursor_dir.join("mcp.json"), existing.to_string()).unwrap();
+
+    let binary_path = fake_binary(temp.path());
+    let install_options = options(temp.path(), &binary_path, vec![Client::Cursor]);
+    install_clients(&install_options).unwrap();
+
+    let config = read_json(&cursor_dir.join("mcp.json"));
+    let server = &config["mcpServers"]["palace"];
+    assert_eq!(server["command"], "C:/Python314/pythonw.exe");
+    assert_eq!(
+        server["args"],
+        serde_json::json!([
+            "-I",
+            "-S",
+            "C:/hooks/run-hidden.pyw",
+            binary_path.to_string_lossy(),
+            "mcp"
+        ])
+    );
+    assert_eq!(server["env"]["KEEP"], "1");
+
+    // A second run changes nothing, and doctor sees the wrapped binary.
+    assert!(install_clients(&install_options)
+        .unwrap()
+        .changed
+        .is_empty());
+    let report = doctor(&install_options).unwrap();
+    let cursor = report
+        .clients
+        .iter()
+        .find(|status| status.client == Client::Cursor)
+        .unwrap();
+    assert!(cursor.configured);
+    assert!(cursor.points_to_expected_binary);
+}
+
+#[test]
+fn install_replaces_palace_entry_that_is_not_a_wrapper() {
+    let temp = TempDir::new().unwrap();
+    let cursor_dir = temp.path().join(".cursor");
+    fs::create_dir_all(&cursor_dir).unwrap();
+    fs::write(
+        cursor_dir.join("mcp.json"),
+        r#"{"mcpServers":{"palace":{"command":"/old/bin/palace","args":["mcp","--stale"]}}}"#,
+    )
+    .unwrap();
+
+    let binary_path = fake_binary(temp.path());
+    install_clients(&options(temp.path(), &binary_path, vec![Client::Cursor])).unwrap();
+
+    let server = &read_json(&cursor_dir.join("mcp.json"))["mcpServers"]["palace"];
+    assert_eq!(
+        server["command"].as_str(),
+        Some(binary_path.to_string_lossy().as_ref())
+    );
+    assert_eq!(server["args"], serde_json::json!(["mcp"]));
+}
+
+#[test]
 fn install_merges_codex_toml_preserving_comments() {
     let temp = TempDir::new().unwrap();
     let codex_dir = temp.path().join(".codex");

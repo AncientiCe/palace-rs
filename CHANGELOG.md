@@ -14,6 +14,15 @@ This Rust implementation uses its own `0.x` version track.
   16.5k-drawer palace, same top 10 and scores); mean search time drops from
   274 to 227 ms and p95 from 497 to 407 ms.
 
+### Fixed
+
+- **`palace install` keeps a wrapper you put around palace.** If your MCP
+  config starts palace through another program, for example a launcher that
+  hides the console window Cursor opens for MCP servers on Windows, install
+  and upgrades now keep that entry and only update the palace path inside its
+  args. Before, every upgrade replaced the entry with a plain `palace mcp`
+  and the console window came back. `palace doctor` checks the wrapped path.
+
 ## [0.20.15] - 2026-12-04
 
 ### Changed
