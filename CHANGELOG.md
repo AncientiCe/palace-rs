@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.16] - 2026-12-06
+
 ### Changed
 
 - **Search is faster.** Candidate drawers are now read in batches of 500
