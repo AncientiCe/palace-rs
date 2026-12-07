@@ -6,6 +6,16 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Security
+
+- **`serde_json` 1.0.157 ([RUSTSEC-2026-0649], [RUSTSEC-2026-0650]).**
+  `serde_json` 1.0.154 skips JSON validation when deserializing a `RawValue`
+  from a map, and parsing a `Value` from untrusted input can overflow the
+  stack.
+
+[RUSTSEC-2026-0649]: https://rustsec.org/advisories/RUSTSEC-2026-0649
+[RUSTSEC-2026-0650]: https://rustsec.org/advisories/RUSTSEC-2026-0650
+
 ## [0.20.16] - 2026-12-06
 
 ### Changed
