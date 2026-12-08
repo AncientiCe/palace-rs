@@ -95,6 +95,28 @@ question.
 
 Evidence turns in the first 10 drawers: 0.723; within 8,000 tokens: 0.817.
 
+#### Compared with the LongMemEval paper
+
+The LongMemEval paper ([arXiv 2410.10813](https://arxiv.org/abs/2410.10813),
+Table 3) reports session-level retrieval on `m_cleaned` with Stella V5, a
+1.5B-parameter dense retriever. No memory vendor we found publishes retrieval
+recall on M.
+
+| System | Index | Recall@5 | Recall@10 |
+|---|---|---:|---:|
+| Stella V5 1.5B (paper) | session text | 0.706 | 0.783 |
+| Stella V5 1.5B (paper) | session text plus facts an LLM extracted from it | 0.732 | 0.862 |
+| Palace, MiniLM-L6 int8 (22M) | verbatim exchanges, no LLM | **0.919** | **0.949** |
+| Palace, every gold session (`recall_all`) | verbatim exchanges, no LLM | 0.730 | 0.811 |
+
+The paper does not say whether its Recall@k counts a question when any gold
+session is retrieved or only when all are. Its evaluation code computes both
+(`recall_any` and `recall_all` in `src/retrieval/eval_utils.py`). The
+`recall_any` reading is the likelier one; the bold Palace row is scored that
+way. Under the strict reading, compare Palace's `recall_all` row instead:
+above the session-text row, level with the fact-extraction row at 5 (0.730
+against 0.732) and below it at 10.
+
 ## LoCoMo
 
 [LoCoMo](https://github.com/snap-research/locomo) has ten long conversations
@@ -168,7 +190,8 @@ agent through session-start recall instead. The 10M split was not run.
 - **No parameters were fitted on any of these datasets.**
 - **Version:** LongMemEval S and M, LoCoMo and BEAM figures are from 29 Nov
   2026 runs of the ranking on `main` (redundancy-based spreading of long
-  conversations). Our own runs, not independently reproduced.
+  conversations). A re-run of M on 8 Dec 2026 gave the same figures. Our
+  own runs, not independently reproduced.
 - **Hardware:** Windows, 16 threads, CPU only. Average query time per
   question: 8 ms on `s_cleaned`, 97 ms on `m_cleaned`, 7 ms on LoCoMo,
   85 ms on BEAM 1M.
