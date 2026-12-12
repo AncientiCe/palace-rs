@@ -12,6 +12,8 @@ This Rust implementation uses its own `0.x` version track.
   `serde_json` 1.0.154 skips JSON validation when deserializing a `RawValue`
   from a map, and parsing a `Value` from untrusted input can overflow the
   stack.
+- **`serde` 1.0.230.** `serde`, `serde_core` and `serde_derive` 1.0.229 were
+  yanked from crates.io, which failed `cargo audit --deny warnings`.
 
 [RUSTSEC-2026-0649]: https://rustsec.org/advisories/RUSTSEC-2026-0649
 [RUSTSEC-2026-0650]: https://rustsec.org/advisories/RUSTSEC-2026-0650
