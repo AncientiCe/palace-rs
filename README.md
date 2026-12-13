@@ -21,6 +21,10 @@
 </p>
 
 <p align="center">
+  <b>For teams:</b> <a href="https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=trial_60d&utm_content=top">Palace Server</a>, shared self-hosted memory. 60-day trial, no card.
+</p>
+
+<p align="center">
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-install">Install</a> ·
   <a href="#-how-it-works">How it works</a> ·
@@ -441,7 +445,7 @@ override it for one process.
 ### Remote mode (shared team memory)
 
 By default, `palace mcp` serves your local palace. Remote mode turns it into a
-stdio-to-HTTP bridge to a shared [Palace Server](https://palacememory.com),
+stdio-to-HTTP bridge to a shared [Palace Server](https://palacememory.com/?utm_source=github&utm_medium=readme&utm_campaign=remote_mode),
 the commercial, self-hosted team edition. Client registrations do not change.
 
 ```bash
@@ -461,7 +465,7 @@ palace local            # back to the local palace
 Try this with one teammate and one ticket. Give both agents access to the
 same investigation on your own infrastructure. The team trial includes 10
 seats for 60 days, with no credit card:
-[Start the team trial](https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=team_trial_14d).
+[Start the team trial](https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=trial_60d&utm_content=remote_mode).
 
 ---
 
