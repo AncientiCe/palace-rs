@@ -18,6 +18,14 @@ This Rust implementation uses its own `0.x` version track.
 [RUSTSEC-2026-0649]: https://rustsec.org/advisories/RUSTSEC-2026-0649
 [RUSTSEC-2026-0650]: https://rustsec.org/advisories/RUSTSEC-2026-0650
 
+### Fixed
+
+- **Install script messages on unsupported platforms.** On Linux ARM64,
+  `scripts/install.sh` now gives the command that works without a checkout,
+  `cargo install palace-rs --locked`, instead of `cargo install --path .`. On
+  macOS Intel it says the platform is not supported instead of suggesting a
+  source build, which fails there too. Neither message mentions "v1" any more.
+
 ## [0.20.16] - 2026-12-06
 
 ### Changed
