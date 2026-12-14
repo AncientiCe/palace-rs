@@ -101,10 +101,12 @@ irm https://raw.githubusercontent.com/AncientiCe/palace-rs/main/scripts/install.
 
 The scripts download the matching GitHub Release binary, verify its SHA-256
 checksum, and install it. To upgrade later, run the same command again.
-The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+);
-on an older system, build from source.
+The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+).
+Older systems such as Ubuntu 22.04 can't run Palace, not even built from
+source: the ONNX Runtime library it links needs glibc 2.38 or newer. On Linux
+ARM64 there is no release binary yet, so build from source (below).
 
-**Homebrew (macOS Apple Silicon / Linux)**
+**Homebrew (macOS Apple Silicon / Linux x86_64)**
 
 ```bash
 brew tap AncientiCe/palace
@@ -131,7 +133,9 @@ above, Claude Code users can add Palace as a plugin instead of running
 ```
 
 The plugin brings the MCP server and the memory hooks, and calls `palace` from
-your `PATH`. It can't write `~/.claude/CLAUDE.md`, so run `palace install` too
+your `PATH`. It also needs Node.js (`node` on your `PATH`): the plugin starts
+the MCP server and the hooks through a small Node script, and without `node`
+they fail to start without an error message. It can't write `~/.claude/CLAUDE.md`, so run `palace install` too
 if you want the always-on rule. While the plugin is enabled, `palace install`
 writes only the rule and removes its own Claude Code MCP entry and hooks, so
 nothing runs twice. Hooks left in `settings.json` by an earlier install stay
@@ -139,22 +143,35 @@ silent while the plugin is on.
 
 **MCP registry / MCPB bundle.** Palace is listed in the official
 [MCP registry](https://registry.modelcontextprotocol.io) as
-`io.github.ancientice/palace-rs`. Each release also ships a `palace-<version>.mcpb`
+`io.github.AncientiCe/palace-rs`. Each release also ships a `palace-<version>.mcpb`
 bundle (Linux x86_64, macOS arm64, Windows x86_64) for one-click install in
 MCPB-aware hosts such as Claude Desktop.
 
 **From source**
+
+With Rust 1.82 or newer, install the published crate:
+
+```bash
+cargo install palace-rs --locked   # installs the palace binary into ~/.cargo/bin
+```
+
+Or build a checkout:
 
 ```bash
 git clone https://github.com/AncientiCe/palace-rs && cd palace-rs
 cargo build --release   # binary at target/release/palace
 ```
 
+On Linux the build also needs a C/C++ compiler, `pkg-config` and the OpenSSL
+headers (`build-essential pkg-config libssl-dev` on Debian and Ubuntu).
+
 | Platform | Status |
 |---|---|
 | Linux x86_64 | Supported (glibc 2.39 or newer) |
+| Linux ARM64 | No release binary yet; build from source (not tested) |
 | macOS Apple Silicon | Supported |
 | Windows x86_64 | Supported |
+| Windows ARM64 | Supported (install script) |
 | macOS Intel | Not supported (no ONNX Runtime build) |
 
 The embedding model (~23 MB) downloads from Hugging Face the first time you
