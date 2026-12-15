@@ -69,13 +69,21 @@ impl BertTokenizer {
         })
     }
 
-    fn encode(&self, text: &str, max_len: usize) -> EncodedInput {
-        let cleaned = clean_and_lower(text);
+    /// `reference`: tokenize exactly as reference BERT does (see
+    /// [`ModelSpec::reference_tokenizer`]).
+    fn encode(&self, text: &str, max_len: usize, reference: bool) -> EncodedInput {
+        let cleaned = clean_and_lower(text, reference);
         let basic_tokens = basic_tokenize(&cleaned);
 
         let mut wordpieces = Vec::new();
         for token in &basic_tokens {
-            wordpiece_tokenize(token, &self.token_to_id, self.unk_id, &mut wordpieces);
+            wordpiece_tokenize(
+                token,
+                &self.token_to_id,
+                self.unk_id,
+                reference,
+                &mut wordpieces,
+            );
         }
 
         // Reserve 2 for [CLS] and [SEP]
@@ -107,9 +115,15 @@ struct EncodedInput {
     token_type_ids: Vec<i64>,
 }
 
-fn clean_and_lower(text: &str) -> String {
+fn clean_and_lower(text: &str, reference: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.nfd() {
+        // Reference BERT checks whitespace first: \t, \n and \r are control
+        // characters too, and dropping them glues the words around them.
+        if reference && is_whitespace_char(c) {
+            out.push(' ');
+            continue;
+        }
         if c.is_control() || c == '\0' {
             continue;
         }
@@ -233,6 +247,7 @@ fn wordpiece_tokenize(
     token: &str,
     vocab: &HashMap<String, i64>,
     unk_id: i64,
+    reference: bool,
     output: &mut Vec<i64>,
 ) {
     if token.is_empty() {
@@ -250,6 +265,7 @@ fn wordpiece_tokenize(
         output.push(unk_id);
         return;
     }
+    let word_start = output.len();
     let mut start = 0;
     let mut is_bad = false;
 
@@ -282,8 +298,14 @@ fn wordpiece_tokenize(
     }
 
     if is_bad {
-        // Clear any partial results and push UNK
-        output.truncate(output.len().saturating_sub(chars.len()));
+        // Drop this word's partial pieces and push UNK. The old tokenizer
+        // dropped as many pieces as the word has characters, which could
+        // eat pieces of the words before it.
+        if reference {
+            output.truncate(word_start);
+        } else {
+            output.truncate(output.len().saturating_sub(chars.len()));
+        }
         output.push(unk_id);
     }
 }
@@ -298,9 +320,9 @@ enum Tokenizer {
 }
 
 impl Tokenizer {
-    fn encode(&self, text: &str, max_len: usize) -> EncodedInput {
+    fn encode(&self, text: &str, max_len: usize, reference: bool) -> EncodedInput {
         match self {
-            Self::Bert(tokenizer) => tokenizer.encode(text, max_len),
+            Self::Bert(tokenizer) => tokenizer.encode(text, max_len, reference),
             Self::Bpe(tokenizer) => {
                 let input_ids = tokenizer.encode_ids(text, max_len);
                 let seq_len = input_ids.len();
@@ -619,7 +641,13 @@ fn run_inference(embedder: &Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 
     let encodings: Vec<EncodedInput> = texts
         .iter()
-        .map(|text| embedder.tokenizer.encode(text, embedder.spec.max_seq_len))
+        .map(|text| {
+            embedder.tokenizer.encode(
+                text,
+                embedder.spec.max_seq_len,
+                embedder.spec.reference_tokenizer,
+            )
+        })
         .collect();
 
     let mut order: Vec<usize> = (0..encodings.len()).collect();
@@ -869,7 +897,17 @@ pub fn embed_query_with(spec: &'static ModelSpec, query: &str) -> Result<Vec<f32
     run_inference(embedder, &[text.as_str()])
         .context("embedding query")?
         .pop()
+        .map(|vector| fit_dim(spec, vector))
         .ok_or_else(|| anyhow::anyhow!("embedding returned empty result"))
+}
+
+/// Cut a model's output to `spec.dim` and normalize it again. Matryoshka
+/// models front-load their vectors, so a prefix is a smaller embedding.
+pub fn fit_dim(spec: &ModelSpec, vector: Vec<f32>) -> Vec<f32> {
+    if vector.len() <= spec.dim {
+        return vector;
+    }
+    l2_normalize(&vector[..spec.dim])
 }
 
 /// Embed one stored document (drawer, preference span, closet topic) with
@@ -887,6 +925,18 @@ pub fn embed_documents(texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 
 /// Embed stored documents with `spec`, adding the model's document prefix.
 pub fn embed_documents_with(spec: &'static ModelSpec, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+    Ok(embed_documents_full_with(spec, texts)?
+        .into_iter()
+        .map(|vector| fit_dim(spec, vector))
+        .collect())
+}
+
+/// [`embed_documents_with`] before [`fit_dim`]: the model's whole output,
+/// which models differing only in `dim` can share.
+pub fn embed_documents_full_with(
+    spec: &'static ModelSpec,
+    texts: &[&str],
+) -> Result<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Ok(vec![]);
     }
@@ -1028,7 +1078,7 @@ mod tests {
     #[test]
     fn wordpiece_splits_a_word_into_known_pieces() {
         let mut out = Vec::new();
-        wordpiece_tokenize("abba", &tiny_vocab(), 0, &mut out);
+        wordpiece_tokenize("abba", &tiny_vocab(), 0, false, &mut out);
         assert_eq!(out, vec![1, 4, 4, 2]);
     }
 
@@ -1040,7 +1090,7 @@ mod tests {
         let word = "ab".repeat(13_000);
         let started = std::time::Instant::now();
         let mut out = vec![7];
-        wordpiece_tokenize(&word, &tiny_vocab(), 0, &mut out);
+        wordpiece_tokenize(&word, &tiny_vocab(), 0, false, &mut out);
         assert_eq!(out, vec![7, 0], "earlier pieces kept, one [UNK] added");
         assert!(
             started.elapsed() < Duration::from_millis(50),
@@ -1052,8 +1102,80 @@ mod tests {
     #[test]
     fn wordpiece_keeps_a_word_of_exactly_one_hundred_characters() {
         let mut out = Vec::new();
-        wordpiece_tokenize(&"a".repeat(100), &tiny_vocab(), 0, &mut out);
+        wordpiece_tokenize(&"a".repeat(100), &tiny_vocab(), 0, false, &mut out);
         assert_eq!(out.len(), 100, "100 characters is still split into pieces");
+    }
+
+    /// A tokenizer over a hand-made vocab, so ids are easy to read.
+    fn tiny_tokenizer() -> BertTokenizer {
+        let words = [
+            "[PAD]", "[UNK]", "[CLS]", "[SEP]", "hello", "world", "un", "##able", "!",
+        ];
+        BertTokenizer {
+            token_to_id: words
+                .iter()
+                .enumerate()
+                .map(|(i, w)| (w.to_string(), i as i64))
+                .collect(),
+            cls_id: 2,
+            sep_id: 3,
+            unk_id: 1,
+            pad_id: 0,
+        }
+    }
+
+    #[test]
+    fn reference_tokenizer_keeps_words_on_separate_lines_apart() {
+        let tok = tiny_tokenizer();
+        for text in ["hello\nworld", "hello\r\nworld", "hello\tworld"] {
+            assert_eq!(
+                tok.encode(text, 512, true).input_ids,
+                vec![2, 4, 5, 3],
+                "text {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reference_tokenizer_keeps_words_before_an_unknown_word() {
+        // "unabx" matches "un" then fails: the whole word becomes [UNK],
+        // and "hello world" before it keeps its ids.
+        let tok = tiny_tokenizer();
+        assert_eq!(
+            tok.encode("hello world unabx", 512, true).input_ids,
+            vec![2, 4, 5, 1, 3]
+        );
+        assert_eq!(
+            tok.encode("unable!", 512, true).input_ids,
+            vec![2, 6, 7, 8, 3]
+        );
+    }
+
+    #[test]
+    fn older_tokenizer_is_unchanged_for_the_first_models() {
+        // Stored vectors of existing palaces were made this way: the line
+        // break glues the words, and the unknown word eats earlier pieces.
+        let tok = tiny_tokenizer();
+        assert_eq!(
+            tok.encode("hello\nworld", 512, false).input_ids,
+            vec![2, 1, 3]
+        );
+        assert_eq!(
+            tok.encode("hello world unabx", 512, false).input_ids,
+            vec![2, 1, 3]
+        );
+    }
+
+    #[test]
+    fn fit_dim_cuts_and_normalizes_longer_outputs() {
+        let spec = ModelSpec {
+            dim: 2,
+            ..*crate::embedding_models::default_model()
+        };
+        let cut = fit_dim(&spec, vec![3.0, 4.0, 12.0]);
+        assert_eq!(cut.len(), 2);
+        assert!((cut[0] - 0.6).abs() < 1e-6 && (cut[1] - 0.8).abs() < 1e-6);
+        assert_eq!(fit_dim(&spec, vec![1.0, 0.0]), vec![1.0, 0.0]);
     }
 
     #[test]

@@ -36,7 +36,8 @@ pub struct ModelSpec {
     /// byte-level BPE `tokenizer.json`.
     pub vocab_file: &'static str,
     pub pooling: Pooling,
-    /// Vector length.
+    /// Vector length. A longer model output (a Matryoshka model) is cut to
+    /// it and normalized again.
     pub dim: usize,
     /// Token cap, including `[CLS]` and `[SEP]`.
     pub max_seq_len: usize,
@@ -54,11 +55,18 @@ pub struct ModelSpec {
     pub cosine_weight: f64,
     /// Hybrid-ranking weight of normalized BM25 for this model.
     pub bm25_weight: f64,
-    /// ONNX output that holds the token vectors, for exports with several
-    /// outputs (decoders also return their KV cache). Empty: the first one.
+    /// ONNX output to read: a finished sentence vector (exports with their
+    /// pooling and projection layers) or the token vectors, for exports with
+    /// several outputs (decoders also return their KV cache). Empty: pool
+    /// the first output with `pooling`.
     pub output_name: &'static str,
     /// Files the ONNX model loads from beside it, such as external weights.
     pub extra_files: &'static [&'static str],
+    /// Tokenize exactly as the reference BERT tokenizer does. The first
+    /// models keep the older tokenization, which their stored vectors were
+    /// made with: it glues words across line breaks, and an unknown word
+    /// can drop pieces of the words before it.
+    pub reference_tokenizer: bool,
     /// Did not pass the release gate (coding-agent eval recall at least
     /// MiniLM's); offered for users who want to try it on their palace,
     /// where `verify` still guards the switch.
@@ -104,6 +112,7 @@ pub const MODELS: &[ModelSpec] = &[
         bm25_weight: 0.35,
         output_name: "",
         extra_files: &[],
+        reference_tokenizer: false,
         experimental: false,
         summary: "default; MiniLM in int8, same recall as fp32, smaller download, faster indexing",
     },
@@ -125,6 +134,7 @@ pub const MODELS: &[ModelSpec] = &[
         bm25_weight: 0.35,
         output_name: "",
         extra_files: &[],
+        reference_tokenizer: false,
         experimental: false,
         summary: "MiniLM in fp32; palaces made before 0.19 run on it",
     },
@@ -146,6 +156,7 @@ pub const MODELS: &[ModelSpec] = &[
         bm25_weight: 0.5,
         output_name: "",
         extra_files: &[],
+        reference_tokenizer: false,
         experimental: true,
         summary: "12 layers, ~2x slower indexing; below MiniLM on the coding eval",
     },
@@ -167,6 +178,7 @@ pub const MODELS: &[ModelSpec] = &[
         bm25_weight: 0.5,
         output_name: "",
         extra_files: &[],
+        reference_tokenizer: false,
         experimental: true,
         summary: "bge-small in int8; ~1.7x slower indexing than MiniLM",
     },
@@ -188,6 +200,7 @@ pub const MODELS: &[ModelSpec] = &[
         bm25_weight: 0.5,
         output_name: "",
         extra_files: &[],
+        reference_tokenizer: false,
         experimental: true,
         summary: "768-dim, largest download, ~3x slower indexing",
     },
@@ -213,6 +226,7 @@ pub const MODELS: &[ModelSpec] = &[
         bm25_weight: 0.2,
         output_name: "last_hidden_state",
         extra_files: &["onnx/model.onnx_data"],
+        reference_tokenizer: false,
         experimental: true,
         summary:
             "best recall on long conversations; 1024-dim, needs a GPU to index (PALACE_EMBED_GPU)",
