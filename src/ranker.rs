@@ -252,7 +252,7 @@ pub fn hybrid_search_with(
                 source_file: drawer.source_file,
                 created_at: drawer.created_at,
                 filed_at: drawer.filed_at,
-                similarity: round_similarity(*sim),
+                similarity: *sim,
             });
         }
     }
@@ -264,11 +264,7 @@ pub fn hybrid_search_with(
         if let Some(existing) = by_id.get_mut(&drawer_id) {
             existing.bm25 = score;
         } else if let Some(drawer) = drawers.remove(&drawer_id) {
-            let similarity = cosines
-                .get(&drawer_id)
-                .copied()
-                .map(round_similarity)
-                .unwrap_or(0.0);
+            let similarity = cosines.get(&drawer_id).copied().unwrap_or(0.0);
             let result = SearchResult {
                 id: drawer.id,
                 text: drawer.content,
@@ -288,7 +284,10 @@ pub fn hybrid_search_with(
     // floor and carries its own cosine/BM25 balance (see `embedding_models`).
     for result in by_id.values_mut() {
         let floor = model.cosine_floor;
-        result.cosine = ((result.drawer.similarity - floor) / (1.0 - floor)).max(0.0);
+        // Rounded after rescaling, so every model ranks at the same
+        // resolution; with floor 0 this is the cosine rounded as before.
+        result.cosine =
+            round_similarity(((result.drawer.similarity - floor) / (1.0 - floor)).max(0.0));
     }
 
     let time_targets = crate::time_query::time_targets(query, options.now);

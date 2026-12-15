@@ -6,6 +6,13 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Finer cosine scores for models with a floor.** Cosine is now rounded after
+  it is rescaled from the model's floor, not before. This can reorder
+  near-ties for the BGE models and `qwen3-0.6b`. MiniLM's floor is 0, so its
+  ranking does not change.
+
 ## [0.20.17] - 2026-12-21
 
 ### Added
