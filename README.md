@@ -381,7 +381,7 @@ have. Use `--client <name>` to configure one explicitly.
 | Goose | `goose` | Goose `config.yaml` (`extensions`) | Goose `.goosehints` | `~/.agents/plugins/palace` (save nudge only; Goose hooks can't inject context; needs `sh` on Windows) |
 | Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/memories/global_rules.md` | None. Cascade hooks can't inject context. Devin Local reuses the Claude Code hooks. |
 | Antigravity | `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/rules/palace.md` (always on; `~/.gemini/GEMINI.md` is left to Gemini CLI) | None yet. The always-on rule carries the protocol. |
-| Claude Desktop | `claude-desktop` | `claude_desktop_config.json` | `~/.claude/CLAUDE.md` | None. Use the [MCP prompts](#mcp-prompts) instead. |
+| Claude Desktop | `claude-desktop` | `claude_desktop_config.json` | `~/.claude/CLAUDE.md` | None. Add the [Claude Chat instructions](#claude-chat) instead. |
 
 Rule files are written as a managed block. Your existing content is kept.
 
@@ -430,6 +430,42 @@ claude mcp add palace -- palace mcp
 ```
 
 </details>
+
+### Claude Chat
+
+Chat in the Claude desktop app has no hooks and doesn't read `CLAUDE.md`, so
+Claude can have the Palace tools and still not use them until you ask. A short
+note in your Claude instructions tells it when to use them:
+
+1. Connect Palace to the desktop app (macOS or Windows), then fully quit and
+   reopen it:
+
+   ```bash
+   palace install --client claude-desktop
+   ```
+
+2. In Claude, open **Settings → Your Claude → Instructions**, paste this and
+   save:
+
+   ```text
+   Palace is my long-term memory, available through the palace_* tools. If they
+   are listed by name only, load them with tool search first.
+   - Before your first answer in a chat about my work, projects, people, plans or
+     past decisions, call palace_session_context (agent_name "claude-chat") and
+     palace_search with the topic. Do this without being asked.
+   - Search Palace before saying you don't know something about me or my history.
+   - When I make a decision or state a preference, save it with palace_remember.
+   - After substantial work, call palace_diary_write with a short summary.
+   - If the palace_* tools are not available, say so once and carry on.
+   ```
+
+3. Start a new chat and ask about something Palace already holds, such as
+   "What did we decide about the database schema?" Claude should call
+   `palace_search` before it answers.
+
+`palace install` can't do step 2 for you: the instructions are stored in your
+Claude account, not in a file on your machine. Palace itself runs on your
+computer, so the tools are only available while the desktop app can reach it.
 
 ### MCP prompts
 
@@ -938,6 +974,7 @@ mine a repository.
 | Problem | Fix |
 |---|---|
 | The agent never calls Palace | Run `palace doctor`, then fully restart the agent app. In the Codex CLI, run `/hooks` once to trust the hooks. |
+| Claude Chat only uses Palace when asked | Add the [Claude Chat instructions](#claude-chat) to your Claude settings, then start a new chat. |
 | `palace: command not found` | Open a new terminal so `PATH` picks up the install directory, or run `palace doctor` with the full path. |
 | No search results | Check `palace status`. If the project has no drawers, run `palace init <dir> --yes --auto-mine`. |
 | Results are out of date | Run `palace mine <dir>` again (only changed files are processed), or keep `palace watch <dir>` running. |
@@ -955,7 +992,8 @@ mine a repository.
 No. After `palace install`, hooks inject relevant memory at session start, when
 you send a prompt, and while the agent reads code. The installed rule tells the
 agent to search memory before answering history questions and to save what it
-learned afterwards.
+learned afterwards. Claude Chat has no hooks, so it needs a
+[one-time setup](#claude-chat).
 
 </details>
 
