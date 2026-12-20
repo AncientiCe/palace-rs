@@ -24,7 +24,7 @@ detect_target() {
     *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
   esac
   if [ "$os_part" = "unknown-linux-gnu" ] && [ "$arch_part" = "aarch64" ]; then
-    echo "There is no Linux ARM64 release binary yet. Build from source instead (needs Rust 1.82+): cargo install palace-rs --locked" >&2
+    echo "There is no Linux ARM64 release binary yet. Build from source instead (needs Rust 1.91+): cargo install palace-rs --locked" >&2
     exit 1
   fi
   if [ "$os_part" = "apple-darwin" ] && [ "$arch_part" = "x86_64" ]; then

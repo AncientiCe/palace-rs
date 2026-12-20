@@ -18,8 +18,17 @@ This Rust implementation uses its own `0.x` version track.
 [RUSTSEC-2026-0649]: https://rustsec.org/advisories/RUSTSEC-2026-0649
 [RUSTSEC-2026-0650]: https://rustsec.org/advisories/RUSTSEC-2026-0650
 
+### Changed
+
+- **`rusqlite` 0.44.** The bundled SQLite moves to 3.55.0. If you use
+  `palace-rs` as a library and also depend on `rusqlite`, move to 0.44 as
+  well: the public API takes `rusqlite::Connection`.
+
 ### Fixed
 
+- **Minimum Rust version is stated correctly.** Building from source needs Rust
+  1.91, which `notify` 9 requires. `Cargo.toml`, the README and the install
+  script said 1.82.
 - **Install script messages on unsupported platforms.** On Linux ARM64,
   `scripts/install.sh` now gives the command that works without a checkout,
   `cargo install palace-rs --locked`, instead of `cargo install --path .`. On
