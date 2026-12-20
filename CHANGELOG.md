@@ -26,6 +26,9 @@ This Rust implementation uses its own `0.x` version track.
 
 ### Fixed
 
+- **Minimum Rust version is stated correctly.** Building from source needs Rust
+  1.91, which `notify` 9 requires. `Cargo.toml`, the README and the install
+  script said 1.82.
 - **Install script messages on unsupported platforms.** On Linux ARM64,
   `scripts/install.sh` now gives the command that works without a checkout,
   `cargo install palace-rs --locked`, instead of `cargo install --path .`. On
