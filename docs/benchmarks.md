@@ -2,7 +2,8 @@
 
 Retrieval quality and speed of Palace. No LLM at any stage, no GPU, no API
 calls: a local embedder (`all-MiniLM-L6-v2`, int8) and Palace's hybrid search
-on one SQLite file.
+on one SQLite file. [Embedding models compared](#embedding-models-compared)
+adds the optional `qwen3-0.6b` model, which runs on a GPU.
 
 ## LongMemEval
 
@@ -169,7 +170,9 @@ Evidence turns in the first 10 drawers, by ability:
 Summarization and event ordering cite eight or more turns, more than ten
 drawers can hold. Instruction-following questions don't name the rule they
 test, so no similarity search finds it; in Palace a standing rule reaches the
-agent through session-start recall instead. The 10M split was not run.
+agent through session-start recall instead. The 10M split was not run end to
+end; its replayed figures are under
+[Embedding models compared](#embedding-models-compared).
 
 ### Method
 
@@ -240,6 +243,125 @@ nothing outside this eval. They were removed. Before 20 Nov the default
 model scored 0.922 with them; that day keyword matches outside the closest
 drawers started keeping their real cosine instead of 0, and one preference
 question now ranks a near-identical drawer first.
+
+## Embedding models compared
+
+Every model Palace offers, and the candidates we measured and did not ship,
+on the same benchmarks. Hybrid ranking mixes rescaled cosine with normalized
+BM25, so a number only means something together with the model's ranking
+settings. Each row names them as **floor / cosine weight / BM25 weight**:
+cosine is rescaled from the floor to 1.0, then weighted.
+
+### Ranking settings per model
+
+| Model id | Floor | Cosine | BM25 | How they were set |
+|---|---:|---:|---:|---|
+| `minilm-l6-v2-q8` (default) | 0.00 | 0.65 | 0.35 | Shipped defaults |
+| `minilm-l6-v2` | 0.00 | 0.65 | 0.35 | Same as the default |
+| `bge-small`, `bge-small-q8`, `bge-base-q8` | 0.50 | 0.50 | 0.50 | Bake-off tuning (`PALACE_BAKEOFF_TUNE=1`) |
+| `qwen3-0.6b` (optional) | 0.26 | 0.80 | 0.20 | Floor: mean cosine of unrelated texts. Weight: best sum of session metrics on the LongMemEval S and M DEV halves, from a 0.50 to 1.00 sweep fixed in advance |
+
+Switching a palace to another model switches these settings with it.
+
+### LongMemEval
+
+Session recall on the 470 non-abstention questions, `recall_any@1/5/10` and
+`recall_all@5/10`, then evidence-turn recall in the first 5 and 10 drawers.
+
+| `s_cleaned` | Settings | any@1 | any@5 | any@10 | all@5 | all@10 | Turns @5 | Turns @10 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.913 | 0.987 | **0.996** | 0.900 | 0.938 | 0.753 | 0.857 |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.915** | **0.989** | 0.994 | **0.906** | **0.943** | **0.764** | **0.872** |
+
+| `m_cleaned` | Settings | any@1 | any@5 | any@10 | all@5 | all@10 | Turns @5 | Turns @10 | Turns in 8,000 tokens |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.734 | 0.919 | 0.949 | 0.730 | 0.811 | 0.634 | 0.723 | 0.815 |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.772** | **0.936** | **0.964** | **0.770** | **0.864** | **0.667** | **0.774** | **0.856** |
+
+On S the two are level: no difference is statistically significant. On the
+M TEST half (231 questions never used to pick the weight) Qwen3 gains 16
+questions at `all@5` and at `all@10` (both p < 0.005); its `any@k` gains there
+are not significant. At its MiniLM-style weight (0.26 / 0.65 / 0.35) Qwen3
+loses on S, which is why it carries its own weight.
+
+### LoCoMo
+
+1,536 questions with evidence.
+
+| Model | Settings | any@1 | any@5 | any@10 | all@5 | all@10 |
+|---|---|---:|---:|---:|---:|---:|
+| `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.667 | 0.901 | 0.958 | 0.791 | 0.867 |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.742** | **0.928** | **0.979** | **0.830** | **0.902** |
+
+All five gains are significant (p < 0.005). Qwen3's LoCoMo evidence-turn
+figures are left out: that run scored turns without their vectors.
+
+### BEAM
+
+Evidence-turn recall in the first 5 and 10 drawers and within 8,000 tokens.
+The 10M split has 200 questions, 176 with evidence, in 10 conversations
+(287,406 drawers).
+
+| Size | Model | Settings | First 5 | First 10 | Within 8,000 tokens |
+|---|---|---|---:|---:|---:|
+| 500K | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.390 | 0.489 | 0.566 |
+| 500K | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.437** | **0.528** | **0.618** |
+| 1M | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.296 | 0.360 | 0.438 |
+| 1M | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.318** | **0.400** | **0.482** |
+| 10M | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.216 | 0.264 | 0.345 |
+| 10M | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.253** | **0.309** | **0.392** |
+
+Bootstrap by conversation, Qwen3 minus MiniLM, 95% interval, first 10
+drawers: 500K +0.039 [+0.014, +0.064], 1M +0.040 [+0.025, +0.057], 10M
++0.046 [+0.010, +0.075]. The weight was fixed on LongMemEval before BEAM
+was run.
+
+### Coding questions and speed
+
+| Model | Settings | Coding eval R@1 / R@5 | Indexing | Query embedding |
+|---|---|---:|---:|---:|
+| `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.882 / 1.000 | **~150 drawers/s, CPU** | **~2 ms, CPU** |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.922 / 1.000** | ~26-35 drawers/s, GPU | ~28 ms GPU, ~70 ms CPU* |
+
+Real-palace probes are left out of this comparison: the probe set was built
+wrong and does not measure retrieval fairly.
+
+Qwen3 query times are embedding only, on an RTX 5070 Ti through DirectML
+with the input locked to one text of 512 tokens; a few queries after an idle
+pause still take 110 to 175 ms. *The CPU figure was timed on made-up inputs
+of 29 to 60 tokens, not on real queries. Without a GPU, indexing a palace with Qwen3
+is impractically slow.
+
+### Candidates measured and not shipped
+
+LongMemEval S (470 questions) and LoCoMo (1,536): `any@1/any@5/any@10`,
+`all@5/all@10` as question counts.
+
+| Model | Settings | S | LoCoMo | Why not |
+|---|---|---|---|---|
+| `minilm-l6-v2-q8` (reference) | 0.00 / 0.65 / 0.35 | 429/464/468, 423/441 | 1025/1384/1472, 1215/1332 | |
+| granite-embedding-small-english-r2, int8 | 0.66 / 0.75 / 0.25 | 430/466/469, 418/444 | 1063/1412/1483, 1236/1346 | Worse turn ranking on every LongMemEval set; M TEST any@1 -11. Coding eval 0.961 R@1 |
+| gte-small, int8 | 0.78 / 0.65 / 0.35 | 434/462/466, 409/431 | 1079/1418/1479, 1246/1353 | Loses S any@5 and all@5 |
+| e5-small-v2, int8 | 0.80 / 0.65 / 0.35 | 415/459/467, 396/422 | 1071/1406/1474, 1215/1326 | Loses S |
+| mdbr-leaf-ir, int8, 768-dim | 0.25 / 0.65 / 0.35 | 420/459/465, 397/430 | 1074/1411/1478, 1221/1330 | Loses S |
+| mdbr-leaf-ir, int8, cut to 384 | 0.27 / 0.65 / 0.35 | 420/459/466, 399/433 | 1074/1405/1475, 1218/1329 | Loses S |
+| arctic-embed-xs / -s, gte-small, nomic-embed-v1.5 (Nov) | 0.00 / 0.65 / 0.35 | Stopped early, behind MiniLM | not run | Ranked with MiniLM's settings, before per-model floors |
+
+Floors for these candidates were measured without labels: the mean cosine
+of 392,836 pairs of drawers from different sources.
+
+### Method notes
+
+- LongMemEval and LoCoMo figures for Qwen3, and BEAM figures for both
+  models, are offline replays of the shipped ranking over dumped score
+  components. The replay reproduces the end-to-end MiniLM runs exactly.
+- The Qwen3 weight was picked on the DEV halves of S and M (rule fixed
+  before any number was seen) and confirmed once on the TEST halves. S TEST
+  had been seen at other weights before, so it is not untouched; M TEST at
+  0.80 was.
+- Coding eval figures come from `tests/embedding_bakeoff.rs`.
+- Measured 16 to 20 Dec 2026 on Windows with an RTX 5070 Ti (Qwen3) and 16
+  CPU threads (everything else). Our own runs, not independently reproduced.
 
 ## Embedding model bake-off
 
