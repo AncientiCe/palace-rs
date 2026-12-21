@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.17] - 2026-12-21
+
 ### Added
 
 - **Optional embedding model `qwen3-0.6b` (Qwen3-Embedding-0.6B, fp32).** It
