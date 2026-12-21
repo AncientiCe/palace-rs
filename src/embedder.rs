@@ -290,11 +290,46 @@ fn wordpiece_tokenize(
 
 // ── Embedder ────────────────────────────────────────────────────────────────
 
+/// WordPiece for BERT-family models, byte-level BPE for models that ship a
+/// `tokenizer.json` (Qwen3-Embedding).
+enum Tokenizer {
+    Bert(BertTokenizer),
+    Bpe(Box<crate::bpe_tokenizer::BpeTokenizer>),
+}
+
+impl Tokenizer {
+    fn encode(&self, text: &str, max_len: usize) -> EncodedInput {
+        match self {
+            Self::Bert(tokenizer) => tokenizer.encode(text, max_len),
+            Self::Bpe(tokenizer) => {
+                let input_ids = tokenizer.encode_ids(text, max_len);
+                let seq_len = input_ids.len();
+                EncodedInput {
+                    input_ids,
+                    attention_mask: vec![1; seq_len],
+                    token_type_ids: vec![0; seq_len],
+                }
+            }
+        }
+    }
+
+    fn pad_id(&self) -> i64 {
+        match self {
+            Self::Bert(tokenizer) => tokenizer.pad_id,
+            Self::Bpe(tokenizer) => tokenizer.pad_id,
+        }
+    }
+}
+
 struct Embedder {
     spec: &'static ModelSpec,
-    tokenizer: BertTokenizer,
+    tokenizer: Tokenizer,
     session: Mutex<Session>,
     need_token_type_ids: bool,
+    /// Decoder exports (Qwen3) also take `position_ids`.
+    need_position_ids: bool,
+    /// Decoder exports' empty KV-cache inputs: name, heads, head size.
+    past_inputs: Vec<(String, usize, usize)>,
 }
 
 /// One lazily-built session per entry in [`MODELS`], by position.
@@ -350,6 +385,14 @@ fn download_model_files(spec: &ModelSpec) -> Result<(std::path::PathBuf, std::pa
     let vocab_path = retry(DOWNLOAD_ATTEMPTS, DOWNLOAD_BASE_DELAY, || {
         repo.get(spec.vocab_file).context("downloading vocab file")
     })?;
+    // External weights must sit beside the model file, where ONNX Runtime
+    // looks for them.
+    for file in spec.extra_files {
+        retry(DOWNLOAD_ATTEMPTS, DOWNLOAD_BASE_DELAY, || {
+            repo.get(file)
+                .with_context(|| format!("downloading model file {file}"))
+        })?;
+    }
 
     Ok((model_path, vocab_path))
 }
@@ -376,15 +419,46 @@ fn init_embedder(spec: &'static ModelSpec) -> Result<Embedder> {
         .inputs()
         .iter()
         .any(|input| input.name() == "token_type_ids");
+    let need_position_ids = session
+        .inputs()
+        .iter()
+        .any(|input| input.name() == "position_ids");
+    let past_inputs = session
+        .inputs()
+        .iter()
+        .filter(|input| input.name().starts_with("past_key_values"))
+        .map(|input| {
+            let shape = input
+                .dtype()
+                .tensor_shape()
+                .context("KV-cache input is not a tensor")?;
+            anyhow::ensure!(shape.len() == 4, "unexpected KV-cache shape {shape:?}");
+            Ok((
+                input.name().to_string(),
+                usize::try_from(shape[1]).context("KV-cache heads")?,
+                usize::try_from(shape[3]).context("KV-cache head size")?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
 
-    let tokenizer =
-        BertTokenizer::from_vocab_file(&vocab_path).context("loading BERT tokenizer")?;
+    let tokenizer = if spec.vocab_file.ends_with(".json") {
+        Tokenizer::Bpe(Box::new(
+            crate::bpe_tokenizer::BpeTokenizer::from_file(&vocab_path)
+                .context("loading BPE tokenizer")?,
+        ))
+    } else {
+        Tokenizer::Bert(
+            BertTokenizer::from_vocab_file(&vocab_path).context("loading BERT tokenizer")?,
+        )
+    };
 
     Ok(Embedder {
         spec,
         tokenizer,
         session: Mutex::new(session),
         need_token_type_ids,
+        need_position_ids,
+        past_inputs,
     })
 }
 
@@ -518,7 +592,7 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
         .max()
         .unwrap_or(0);
     let batch_size = encodings.len();
-    let pad_id = embedder.tokenizer.pad_id;
+    let pad_id = embedder.tokenizer.pad_id();
 
     let mut ids_flat = Vec::with_capacity(batch_size * max_len);
     let mut mask_flat = Vec::with_capacity(batch_size * max_len);
@@ -554,19 +628,47 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
             Value::from_array(type_ids_array)?.into(),
         ));
     }
+    if embedder.need_position_ids {
+        let positions: Vec<i64> = (0..batch_size).flat_map(|_| 0..max_len as i64).collect();
+        let positions = Array::from_shape_vec((batch_size, max_len), positions)
+            .context("shaping position_ids")?;
+        session_inputs.push(("position_ids".into(), Value::from_array(positions)?.into()));
+    }
+    for (name, heads, head_size) in &embedder.past_inputs {
+        let empty = ndarray::Array4::<f32>::zeros((batch_size, *heads, 0, *head_size));
+        session_inputs.push((name.clone().into(), Value::from_array(empty)?.into()));
+    }
 
     let mut session = embedder
         .session
         .lock()
         .map_err(|e| anyhow::anyhow!("session lock poisoned: {e}"))?;
-    let outputs = session
-        .run(session_inputs)
-        .context("running ONNX inference")?;
+    // Decoder exports also return their KV cache; ask for the named output
+    // only, so those tensors are not handed back.
+    let options = if embedder.past_inputs.is_empty() || embedder.spec.output_name.is_empty() {
+        None
+    } else {
+        Some(ort::session::RunOptions::new()?.with_outputs(
+            ort::session::run_options::OutputSelector::no_default().with(embedder.spec.output_name),
+        ))
+    };
+    let outputs = match &options {
+        Some(options) => session.run_with_options(session_inputs, options),
+        None => session.run(session_inputs),
+    }
+    .context("running ONNX inference")?;
 
-    let output_tensor = outputs
-        .values()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("model returned no outputs"))?;
+    let output_tensor = if embedder.spec.output_name.is_empty() {
+        outputs
+            .values()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("model returned no outputs"))?
+    } else {
+        outputs
+            .get(embedder.spec.output_name)
+            .map(|value| value.view())
+            .ok_or_else(|| anyhow::anyhow!("model has no output {}", embedder.spec.output_name))?
+    };
 
     let output_array = output_tensor
         .try_extract_array::<f32>()
@@ -591,6 +693,7 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
             match embedder.spec.pooling {
                 Pooling::Mean => mean_pool(output_3d.view(), &mask_flat, max_len),
                 Pooling::Cls => cls_pool(output_3d.view()),
+                Pooling::LastToken => last_token_pool(output_3d.view(), &mask_flat, max_len),
             }
         }
         _ => return Err(anyhow::anyhow!("unexpected output tensor shape: {shape:?}")),
@@ -644,6 +747,31 @@ fn cls_pool(output: ndarray::ArrayView3<f32>) -> Vec<Vec<f32>> {
         .map(|sequence| {
             let cls: Vec<f32> = sequence.row(0).iter().copied().collect();
             l2_normalize(&cls)
+        })
+        .collect()
+}
+
+/// Take each sequence's last non-padding token vector, L2-normalized.
+/// Batches pad on the right, so that is the token at `mask length - 1`.
+fn last_token_pool(
+    output: ndarray::ArrayView3<f32>,
+    mask_flat: &[i64],
+    max_len: usize,
+) -> Vec<Vec<f32>> {
+    output
+        .outer_iter()
+        .enumerate()
+        .map(|(i, sequence)| {
+            let len = mask_flat[i * max_len..(i + 1) * max_len]
+                .iter()
+                .filter(|&&m| m != 0)
+                .count();
+            let last: Vec<f32> = sequence
+                .row(len.saturating_sub(1))
+                .iter()
+                .copied()
+                .collect();
+            l2_normalize(&last)
         })
         .collect()
 }
@@ -877,6 +1005,23 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn last_token_pool_takes_the_last_unpadded_token() {
+        // batch=2, seq=3, dim=2. Row 0 has two real tokens, row 1 three.
+        let output = ndarray::Array3::from_shape_vec(
+            (2, 3, 2),
+            vec![9.0, 9.0, 3.0, 4.0, 99.0, 99.0, 9.0, 9.0, 9.0, 9.0, 0.0, 2.0],
+        )
+        .unwrap();
+        let mask_flat = [1i64, 1, 0, 1, 1, 1];
+
+        let pooled = last_token_pool(output.view(), &mask_flat, 3);
+
+        assert_eq!(pooled.len(), 2);
+        assert!((pooled[0][0] - 0.6).abs() < 1e-6 && (pooled[0][1] - 0.8).abs() < 1e-6);
+        assert!(pooled[1][0].abs() < 1e-6 && (pooled[1][1] - 1.0).abs() < 1e-6);
     }
 
     #[test]

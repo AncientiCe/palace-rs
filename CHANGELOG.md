@@ -6,6 +6,13 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Added
+
+- **Decoder embedders and BPE tokenizers.** The embedder reads byte-level
+  BPE `tokenizer.json` files (checked against Hugging Face `tokenizers` on
+  40,012 texts), feeds decoder exports their position ids and empty KV
+  cache, and pools the last token.
+
 ### Security
 
 - **`serde_json` 1.0.157 ([RUSTSEC-2026-0649], [RUSTSEC-2026-0650]).**
