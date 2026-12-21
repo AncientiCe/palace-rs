@@ -8,6 +8,12 @@ This Rust implementation uses its own `0.x` version track.
 
 ### Added
 
+- **Optional embedding model `qwen3-0.6b` (Qwen3-Embedding-0.6B, fp32).** It
+  ranks with its own settings (cosine floor 0.26, cosine weight 0.80, BM25
+  0.20) and beats MiniLM on LongMemEval M, LoCoMo and BEAM 500K/1M/10M while
+  tying it on LongMemEval S. MiniLM stays the default: Qwen3 is a 2.4 GB
+  download and needs a GPU to index. Switch a palace with
+  `palace embeddings migrate qwen3-0.6b`, or ask your agent to.
 - **GPU embedding on Windows (`PALACE_EMBED_GPU=<adapter>`).** Decoder
   models run through DirectML with the input shape locked to one text of 512
   tokens, which keeps queries near 30 ms instead of ~170 ms. If the GPU

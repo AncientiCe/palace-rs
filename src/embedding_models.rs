@@ -76,6 +76,10 @@ pub const LEGACY_MODEL_ID: &str = "minilm-l6-v2";
 
 const BGE_QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
 
+/// Qwen3-Embedding takes a task instruction before each query.
+const QWEN3_QUERY_PREFIX: &str = "Instruct: Given a question about the user's past conversations, \
+retrieve the conversation excerpts that answer it\nQuery:";
+
 /// Every model Palace can run. The first entry is the default.
 ///
 /// Ranking settings come from the bake-off (`tests/embedding_bakeoff.rs`,
@@ -187,6 +191,32 @@ pub const MODELS: &[ModelSpec] = &[
         experimental: true,
         summary: "768-dim, largest download, ~3x slower indexing",
     },
+    // Ranking settings: weight picked on LongMemEval DEV questions, then
+    // confirmed on LongMemEval M, LoCoMo and BEAM (docs/benchmarks.md). The
+    // int8 export is not offered: its vectors drift from fp32 (cosine 0.86 on
+    // average, as low as 0.80).
+    ModelSpec {
+        id: "qwen3-0.6b",
+        name: "Qwen3-Embedding-0.6B",
+        precision: "fp32",
+        repo: "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+        model_file: "onnx/model.onnx",
+        vocab_file: "tokenizer.json",
+        pooling: Pooling::LastToken,
+        dim: 1024,
+        max_seq_len: 512,
+        query_prefix: QWEN3_QUERY_PREFIX,
+        doc_prefix: "",
+        download_bytes: 2_400_598_343,
+        cosine_floor: 0.26,
+        cosine_weight: 0.8,
+        bm25_weight: 0.2,
+        output_name: "last_hidden_state",
+        extra_files: &["onnx/model.onnx_data"],
+        experimental: true,
+        summary:
+            "best recall on long conversations; 1024-dim, needs a GPU to index (PALACE_EMBED_GPU)",
+    },
 ];
 
 /// Look a model up by id.
@@ -268,6 +298,16 @@ mod tests {
     #[test]
     fn default_model_is_not_experimental() {
         assert!(!default_model().experimental);
+    }
+
+    #[test]
+    fn qwen3_query_prefix_matches_the_measured_instruction() {
+        let spec = find("qwen3-0.6b").expect("qwen3 entry");
+        assert_eq!(
+            spec.query_prefix,
+            "Instruct: Given a question about the user's past conversations, retrieve the \
+             conversation excerpts that answer it\nQuery:"
+        );
     }
 
     #[test]

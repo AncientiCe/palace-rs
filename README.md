@@ -264,11 +264,23 @@ loses memory.
 | `bge-small` | bge-small-en-v1.5 | fp32 | Experimental, about 2x slower indexing |
 | `bge-small-q8` | bge-small-en-v1.5 | int8 | Experimental |
 | `bge-base-q8` | bge-base-en-v1.5 | int8 | Experimental, 768-dim |
+| `qwen3-0.6b` | Qwen3-Embedding-0.6B | fp32 | Optional, best recall on long conversations; 1024-dim, 2.4 GB download, needs a GPU to index |
 
-Experimental models scored below MiniLM on the coding-agent eval and about
-level on probes from a real palace (see the
-[bake-off](#embedding-model-bake-off)). You can try them on your own palace:
-verification decides whether it switches.
+The BGE models scored below MiniLM on the coding-agent eval and about level
+on probes from a real palace (see the [bake-off](#embedding-model-bake-off)).
+You can try them on your own palace: verification decides whether it
+switches.
+
+`qwen3-0.6b` beats MiniLM on LongMemEval M, LoCoMo, BEAM and the coding-agent
+eval and ties it on LongMemEval S (see
+[docs/benchmarks.md](docs/benchmarks.md#embedding-models-compared)). It is off
+unless you migrate to it: a 0.6B decoder is too slow to index a palace on
+CPU, so set `PALACE_EMBED_GPU=0` (the first GPU; Windows, through DirectML)
+for the process that runs the migration and the server. Queries then take
+about 30 ms. Each model ranks with its own cosine floor and cosine/BM25
+weights, so switching models also switches the weights. Its query latency is
+above the default verify budget, so `migrate` usually stops after verify:
+check the recall lines, then run `palace embeddings cutover --force`.
 
 ```bash
 palace embeddings list                       # models, which is active, which are downloaded

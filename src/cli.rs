@@ -1196,7 +1196,7 @@ fn handle_embeddings(config: &PalaceConfig, action: EmbeddingsAction) -> Result<
         };
         for spec in crate::embedding_models::MODELS {
             println!(
-                "  {} {:<16} {:<18} {:<5} {:>4}d {:>9}  {}{}{}",
+                "  {} {:<16} {:<20} {:<5} {:>4}d {:>9}  {}{}{}",
                 if spec.id == active { "*" } else { " " },
                 spec.id,
                 spec.name,
@@ -1276,9 +1276,8 @@ fn handle_embeddings(config: &PalaceConfig, action: EmbeddingsAction) -> Result<
             let spec = find(&model)?;
             if spec.experimental {
                 println!(
-                    "  Note: {} is experimental (below MiniLM on the coding-agent eval); \
-                     verify decides whether this palace switches.",
-                    spec.id
+                    "  Note: {} is experimental ({}); verify decides whether this palace switches.",
+                    spec.id, spec.summary
                 );
             }
             if migration::target(&conn)?.map(|t| t.id) != Some(spec.id) {
