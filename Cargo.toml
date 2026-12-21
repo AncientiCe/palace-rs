@@ -85,5 +85,10 @@ notify = { version = "9", default-features = false, features = ["macos_fsevent"]
 # HTTP client for remote MCP proxy mode (native-tls to match ort/hf-hub TLS stack)
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
 
+# DirectML runs decoder embedders (Qwen3) on any Windows GPU; opt in with
+# PALACE_EMBED_GPU.
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.11", default-features = false, features = ["directml"] }
+
 [dev-dependencies]
 tempfile = "3"

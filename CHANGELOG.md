@@ -8,6 +8,10 @@ This Rust implementation uses its own `0.x` version track.
 
 ### Added
 
+- **GPU embedding on Windows (`PALACE_EMBED_GPU=<adapter>`).** Decoder
+  models run through DirectML with the input shape locked to one text of 512
+  tokens, which keeps queries near 30 ms instead of ~170 ms. If the GPU
+  cannot be used, Palace logs a warning and embeds on CPU.
 - **Decoder embedders and BPE tokenizers.** The embedder reads byte-level
   BPE `tokenizer.json` files (checked against Hugging Face `tokenizers` on
   40,012 texts), feeds decoder exports their position ids and empty KV

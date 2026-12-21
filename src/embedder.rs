@@ -330,6 +330,9 @@ struct Embedder {
     need_position_ids: bool,
     /// Decoder exports' empty KV-cache inputs: name, heads, head size.
     past_inputs: Vec<(String, usize, usize)>,
+    /// Token count every call is padded to, one text at a time, when the
+    /// session runs on a GPU (see [`gpu_adapter`]).
+    fixed_len: Option<usize>,
 }
 
 /// One lazily-built session per entry in [`MODELS`], by position.
@@ -406,14 +409,74 @@ fn inference_threads() -> usize {
         .unwrap_or_else(|| available_parallelism().map(|n| n.get()).unwrap_or(1))
 }
 
+/// GPU adapter for `spec` from `PALACE_EMBED_GPU` (`0` is the first GPU).
+///
+/// Only decoder models (last-token pooling) run on a GPU: they are too slow
+/// on CPU to index a palace, and right padding to a fixed size cannot change
+/// their vectors. BERT models stay on CPU, where they are fast.
+fn gpu_adapter(spec: &ModelSpec) -> Option<i32> {
+    if spec.pooling != Pooling::LastToken {
+        return None;
+    }
+    std::env::var("PALACE_EMBED_GPU")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<i32>().ok())
+        .filter(|&adapter| adapter >= 0)
+}
+
+fn cpu_session(model_path: &std::path::Path) -> Result<Session> {
+    Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_intra_threads(inference_threads())?
+        .commit_from_file(model_path)
+        .context("loading ONNX session")
+}
+
+/// A DirectML session on `adapter` with its input shape locked to one text
+/// of `len` tokens. DirectML is fast only for the first input shape it sees
+/// and rebuilds its kernels (~160 ms) for any other, so every call is padded
+/// to the same shape: about 28 ms per query on an RTX 5070 Ti.
+#[cfg(windows)]
+fn gpu_session(model_path: &std::path::Path, adapter: i32, len: usize) -> Result<Session> {
+    let mut builder = Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_memory_pattern(false)?
+        .with_parallel_execution(false)?
+        .with_execution_providers([ort::ep::DirectML::default()
+            .with_device_id(adapter)
+            .build()
+            .error_on_failure()])?;
+    for (name, size) in [
+        ("batch_size", 1),
+        ("sequence_length", len),
+        ("total_sequence_length", len),
+        ("past_sequence_length", 0),
+    ] {
+        builder = builder.with_dimension_override(name, size as i64)?;
+    }
+    builder
+        .commit_from_file(model_path)
+        .context("loading ONNX session on the GPU")
+}
+
+#[cfg(not(windows))]
+fn gpu_session(_model_path: &std::path::Path, _adapter: i32, _len: usize) -> Result<Session> {
+    anyhow::bail!("GPU embedding needs DirectML, which Palace has on Windows only")
+}
+
 fn init_embedder(spec: &'static ModelSpec) -> Result<Embedder> {
     let (model_path, vocab_path) = download_model_files(spec)?;
 
-    let session = Session::builder()?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(inference_threads())?
-        .commit_from_file(&model_path)
-        .context("loading ONNX session")?;
+    let (session, fixed_len) = match gpu_adapter(spec) {
+        Some(adapter) => match gpu_session(&model_path, adapter, spec.max_seq_len) {
+            Ok(session) => (session, Some(spec.max_seq_len)),
+            Err(e) => {
+                tracing::warn!(error = %e, "Palace: GPU {adapter} unavailable, embedding on CPU");
+                (cpu_session(&model_path)?, None)
+            }
+        },
+        None => (cpu_session(&model_path)?, None),
+    };
 
     let need_token_type_ids = session
         .inputs()
@@ -459,6 +522,7 @@ fn init_embedder(spec: &'static ModelSpec) -> Result<Embedder> {
         need_token_type_ids,
         need_position_ids,
         past_inputs,
+        fixed_len,
     })
 }
 
@@ -565,7 +629,7 @@ fn run_inference(embedder: &Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
     // batch, so a text's vector would shift with its neighbours (cosine as
     // low as 0.976). One text per call keeps a text's vector the same
     // whether it is embedded alone or with others.
-    let max_batch = if embedder.spec.precision == "int8" {
+    let max_batch = if embedder.spec.precision == "int8" || embedder.fixed_len.is_some() {
         1
     } else {
         MAX_BATCH
@@ -586,11 +650,12 @@ fn run_inference(embedder: &Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 
 /// Run one padded batch through the model.
 fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec<f32>>> {
-    let max_len = encodings
+    let longest = encodings
         .iter()
         .map(|e| e.input_ids.len())
         .max()
         .unwrap_or(0);
+    let max_len = embedder.fixed_len.unwrap_or(longest).max(longest);
     let batch_size = encodings.len();
     let pad_id = embedder.tokenizer.pad_id();
 
@@ -612,7 +677,15 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
 
     let ids_array =
         Array::from_shape_vec((batch_size, max_len), ids_flat).context("shaping input_ids")?;
-    let mask_array = Array::from_shape_vec((batch_size, max_len), mask_flat.clone())
+    // On a locked GPU shape the model sees an all-ones mask, as it was
+    // measured; a decoder never attends to the padding on its right, and
+    // pooling still uses the real mask.
+    let mask_input = if embedder.fixed_len.is_some() {
+        vec![1i64; mask_flat.len()]
+    } else {
+        mask_flat.clone()
+    };
+    let mask_array = Array::from_shape_vec((batch_size, max_len), mask_input)
         .context("shaping attention_mask")?;
 
     let mut session_inputs = ort::inputs![
