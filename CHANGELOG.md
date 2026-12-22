@@ -6,6 +6,18 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Added
+
+- **Optional embedding model `leaf-mt-q8` (MongoDB mdbr-leaf-mt, int8).** It
+  runs on CPU at MiniLM's speed and ranks with its own settings (cosine floor
+  0.33, cosine weight 0.75, BM25 0.25). It finds more sessions than MiniLM on
+  LongMemEval M and LoCoMo, and is level on BEAM sessions. On BEAM it returns
+  about 2 points fewer evidence turns within 8,000 tokens. MiniLM stays the
+  default. Vectors have 768 dimensions, so they take twice the space. Switch a
+  palace with `palace embeddings migrate leaf-mt-q8`. Verify may stop the
+  switch: on a copy of a real palace leaf-mt scored 0.675 at recall@5 on the
+  probes and MiniLM 0.690. `palace embeddings cutover --force` switches anyway.
+
 ### Fixed
 
 - **Finer cosine scores for models with a floor.** Cosine is now rounded after

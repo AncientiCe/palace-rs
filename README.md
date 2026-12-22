@@ -264,12 +264,22 @@ loses memory.
 | `bge-small` | bge-small-en-v1.5 | fp32 | Experimental, about 2x slower indexing |
 | `bge-small-q8` | bge-small-en-v1.5 | int8 | Experimental |
 | `bge-base-q8` | bge-base-en-v1.5 | int8 | Experimental, 768-dim |
+| `leaf-mt-q8` | mdbr-leaf-mt | int8 | Optional, better recall than MiniLM on LongMemEval and LoCoMo at the same speed on CPU; 768-dim, 24 MB download |
 | `qwen3-0.6b` | Qwen3-Embedding-0.6B | fp32 | Optional, best recall on long conversations; 1024-dim, 2.4 GB download, needs a GPU to index |
 
 The BGE models scored below MiniLM on the coding-agent eval and about level
 on probes from a real palace (see the [bake-off](#embedding-model-bake-off)).
 You can try them on your own palace: verification decides whether it
 switches.
+
+`leaf-mt-q8` needs no GPU. It beats MiniLM on LongMemEval M and LoCoMo and is
+level on BEAM sessions, but returns about 2 points fewer of BEAM's evidence
+turns within 8,000 tokens (see
+[docs/benchmarks.md](docs/benchmarks.md#embedding-models-compared)). Its
+vectors take twice the space of MiniLM's. On a copy of a real palace (12,613
+drawers) it scored 0.675 at recall@5 on the verify probes against MiniLM's
+0.690, so `migrate` stopped after verify. If that happens on yours, check the
+recall lines, then keep MiniLM or run `palace embeddings cutover --force`.
 
 `qwen3-0.6b` beats MiniLM on LongMemEval M, LoCoMo, BEAM and the coding-agent
 eval and ties it on LongMemEval S (see

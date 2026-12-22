@@ -231,6 +231,30 @@ pub const MODELS: &[ModelSpec] = &[
         summary:
             "best recall on long conversations; 1024-dim, needs a GPU to index (PALACE_EMBED_GPU)",
     },
+    // Ranking settings: floor and weight picked on LongMemEval DEV questions,
+    // then checked on LongMemEval TEST, LoCoMo and BEAM (docs/benchmarks.md).
+    ModelSpec {
+        id: "leaf-mt-q8",
+        name: "mdbr-leaf-mt",
+        precision: "int8",
+        repo: "MongoDB/mdbr-leaf-mt",
+        model_file: "onnx/model_quantized.onnx",
+        vocab_file: "vocab.txt",
+        pooling: Pooling::Mean,
+        dim: 768,
+        max_seq_len: 512,
+        query_prefix: BGE_QUERY_PREFIX,
+        doc_prefix: "",
+        download_bytes: 23_501_660,
+        cosine_floor: 0.33,
+        cosine_weight: 0.75,
+        bm25_weight: 0.25,
+        output_name: "sentence_embedding",
+        extra_files: &["onnx/model_quantized.onnx_data"],
+        reference_tokenizer: true,
+        experimental: true,
+        summary: "better recall on LongMemEval and LoCoMo at MiniLM's speed; 768-dim, vectors take 2x the space",
+    },
 ];
 
 /// Look a model up by id.
