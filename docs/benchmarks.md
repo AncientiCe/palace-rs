@@ -3,7 +3,8 @@
 Retrieval quality and speed of Palace. No LLM at any stage, no GPU, no API
 calls: a local embedder (`all-MiniLM-L6-v2`, int8) and Palace's hybrid search
 on one SQLite file. [Embedding models compared](#embedding-models-compared)
-adds the optional `qwen3-0.6b` model, which runs on a GPU.
+adds the optional models: `leaf-mt-q8`, which runs on CPU, and `qwen3-0.6b`,
+which needs a GPU.
 
 ## LongMemEval
 
@@ -259,6 +260,7 @@ cosine is rescaled from the floor to 1.0, then weighted.
 | `minilm-l6-v2-q8` (default) | 0.00 | 0.65 | 0.35 | Shipped defaults |
 | `minilm-l6-v2` | 0.00 | 0.65 | 0.35 | Same as the default |
 | `bge-small`, `bge-small-q8`, `bge-base-q8` | 0.50 | 0.50 | 0.50 | Bake-off tuning (`PALACE_BAKEOFF_TUNE=1`) |
+| `leaf-mt-q8` (optional) | 0.33 | 0.75 | 0.25 | Best sum of session metrics on the LongMemEval S and M DEV halves, sweeping floor and weight. The measured floor of unrelated texts is 0.53; lower floors scored better |
 | `qwen3-0.6b` (optional) | 0.26 | 0.80 | 0.20 | Floor: mean cosine of unrelated texts. Weight: best sum of session metrics on the LongMemEval S and M DEV halves, from a 0.50 to 1.00 sweep fixed in advance |
 
 Switching a palace to another model switches these settings with it.
@@ -271,18 +273,26 @@ Session recall on the 470 non-abstention questions, `recall_any@1/5/10` and
 | `s_cleaned` | Settings | any@1 | any@5 | any@10 | all@5 | all@10 | Turns @5 | Turns @10 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.913 | 0.987 | **0.996** | 0.900 | 0.938 | 0.753 | 0.857 |
-| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.915** | **0.989** | 0.994 | **0.906** | **0.943** | **0.764** | **0.872** |
+| `leaf-mt-q8` | 0.33 / 0.75 / 0.25 | **0.926** | **0.991** | 0.994 | **0.919** | **0.957** | **0.776** | **0.872** |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | 0.915 | 0.989 | 0.994 | 0.906 | 0.943 | 0.764 | **0.872** |
 
 | `m_cleaned` | Settings | any@1 | any@5 | any@10 | all@5 | all@10 | Turns @5 | Turns @10 | Turns in 8,000 tokens |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.734 | 0.919 | 0.949 | 0.730 | 0.811 | 0.634 | 0.723 | 0.815 |
-| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.772** | **0.936** | **0.964** | **0.770** | **0.864** | **0.667** | **0.774** | **0.856** |
+| `leaf-mt-q8` | 0.33 / 0.75 / 0.25 | 0.753 | 0.926 | **0.974** | 0.755 | 0.855 | 0.643 | 0.763 | 0.844 |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.772** | **0.936** | 0.964 | **0.770** | **0.864** | **0.667** | **0.774** | **0.856** |
 
-On S the two are level: no difference is statistically significant. On the
-M TEST half (231 questions never used to pick the weight) Qwen3 gains 16
+On S, Qwen3 and MiniLM are level: no difference is statistically significant.
+On the M TEST half (231 questions never used to pick the weight) Qwen3 gains 16
 questions at `all@5` and at `all@10` (both p < 0.005); its `any@k` gains there
 are not significant. At its MiniLM-style weight (0.26 / 0.65 / 0.35) Qwen3
 loses on S, which is why it carries its own weight.
+
+`leaf-mt-q8` against MiniLM on the TEST halves (231 questions each, not used
+to pick its settings): on S no single metric changes significantly; on M it
+gains 9 questions at `any@10`, 14 at `all@5` and 15 at `all@10` (all
+p <= 0.01). It was the best of 11 small models tried, and these p values are
+not corrected for that.
 
 ### LoCoMo
 
@@ -291,9 +301,12 @@ loses on S, which is why it carries its own weight.
 | Model | Settings | any@1 | any@5 | any@10 | all@5 | all@10 |
 |---|---|---:|---:|---:|---:|---:|
 | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.667 | 0.901 | 0.958 | 0.791 | 0.867 |
-| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.742** | **0.928** | **0.979** | **0.830** | **0.902** |
+| `leaf-mt-q8` | 0.33 / 0.75 / 0.25 | 0.708 | **0.930** | 0.970 | 0.823 | 0.887 |
+| `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.742** | 0.928 | **0.979** | **0.830** | **0.902** |
 
-All five gains are significant (p < 0.005). Qwen3's LoCoMo evidence-turn
+All five gains over MiniLM are significant for both models (p < 0.005).
+Evidence turns in the first 10 drawers: `leaf-mt-q8` 0.737, MiniLM 0.694;
+within 8,000 tokens the two are level (0.935 and 0.930). Qwen3's LoCoMo evidence-turn
 figures are left out: that run scored turns without their vectors.
 
 ### BEAM
@@ -305,8 +318,10 @@ The 10M split has 200 questions, 176 with evidence, in 10 conversations
 | Size | Model | Settings | First 5 | First 10 | Within 8,000 tokens |
 |---|---|---|---:|---:|---:|
 | 500K | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.390 | 0.489 | 0.566 |
+| 500K | `leaf-mt-q8` | 0.33 / 0.75 / 0.25 | 0.411 | 0.480 | 0.547 |
 | 500K | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.437** | **0.528** | **0.618** |
 | 1M | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.296 | 0.360 | 0.438 |
+| 1M | `leaf-mt-q8` | 0.33 / 0.75 / 0.25 | 0.296 | 0.362 | 0.418 |
 | 1M | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.318** | **0.400** | **0.482** |
 | 10M | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.216 | 0.264 | 0.345 |
 | 10M | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.253** | **0.309** | **0.392** |
@@ -316,12 +331,21 @@ drawers: 500K +0.039 [+0.014, +0.064], 1M +0.040 [+0.025, +0.057], 10M
 +0.046 [+0.010, +0.075]. The weight was fixed on LongMemEval before BEAM
 was run.
 
+`leaf-mt-q8` minus MiniLM within 8,000 tokens: 500K -0.019 [-0.036, -0.000],
+1M -0.020 [-0.039, -0.000]. In the first 10 drawers the two are level, and no
+BEAM session metric differs significantly. It was not run on 10M.
+
 ### Coding questions and speed
 
 | Model | Settings | Coding eval R@1 / R@5 | Indexing | Query embedding |
 |---|---|---:|---:|---:|
 | `minilm-l6-v2-q8` | 0.00 / 0.65 / 0.35 | 0.882 / 1.000 | **~150 drawers/s, CPU** | **~2 ms, CPU** |
+| `leaf-mt-q8` | 0.33 / 0.75 / 0.25 | **0.922 / 1.000** | ~8% faster than MiniLM, CPU | ~0.4 ms slower than MiniLM, CPU |
 | `qwen3-0.6b` | 0.26 / 0.80 / 0.20 | **0.922 / 1.000** | ~26-35 drawers/s, GPU | ~28 ms GPU, ~70 ms CPU* |
+
+`leaf-mt-q8` was timed next to MiniLM in the same three rounds on a machine
+doing other work (130-136 against 119-124 drawers/s, 2.6 against 2.2 ms), so
+only the difference is given.
 
 Real-palace probes are left out of this comparison: the probe set was built
 wrong and does not measure retrieval fairly.
@@ -350,17 +374,38 @@ LongMemEval S (470 questions) and LoCoMo (1,536): `any@1/any@5/any@10`,
 Floors for these candidates were measured without labels: the mean cosine
 of 392,836 pairs of drawers from different sources.
 
+A second round (21 to 22 Dec) tuned floor and weight per model on the
+LongMemEval S and M DEV halves, all int8. `leaf-mt-q8` won it and shipped.
+The others, on all questions, with M added:
+
+| Model | Settings | S | M | LoCoMo |
+|---|---|---|---|---|
+| `minilm-l6-v2-q8` (reference) | 0.00 / 0.65 / 0.35 | 429/464/468, 423/441 | 345/432/446, 343/381 | 1025/1384/1472, 1215/1332 |
+| `leaf-mt-q8` (shipped) | 0.33 / 0.75 / 0.25 | 435/466/467, 432/450 | 354/435/458, 355/402 | 1088/1429/1490, 1264/1362 |
+| gte-small | 0.72 / 0.70 / 0.30 | 435/464/468, 423/451 | 349/434/451, 343/393 | 1079/1419/1481, 1248/1356 |
+| bge-small-en-v1.5 | 0.45 / 0.75 / 0.25 | 432/466/466, 424/445 | 345/431/452, 346/397 | 1076/1415/1488, 1242/1357 |
+| jina-embeddings-v2-small-en | 0.68 / 0.75 / 0.25 | 431/464/469, 425/450 | 354/427/444, 338/388 | 1040/1410/1483, 1228/1345 |
+| e5-small-v2 | 0.74 / 0.75 / 0.25 | 431/464/469, 418/445 | 337/432/453, 346/384 | 1094/1426/1483, 1257/1349 |
+| mdbr-leaf-ir, 768-dim | 0.20 / 0.80 / 0.20 | 432/462/468, 418/442 | 343/429/449, 342/392 | 1092/1436/1486, 1253/1340 |
+| mdbr-leaf-ir, cut to 384 | 0.10 / 0.80 / 0.20 | 429/462/469, 419/446 | 344/429/450, 340/391 | 1088/1432/1487, 1246/1346 |
+| all-MiniLM-L12-v2 | 0.04 / 0.60 / 0.40 | 429/462/468, 411/440 | 349/430/449, 344/384 | 1047/1394/1479, 1216/1335 |
+| arctic-embed-s | 0.53 / 0.75 / 0.25 | 427/466/468, 413/438 | 348/426/446, 337/386 | 1078/1422/1480, 1248/1348 |
+| arctic-embed-xs | 0.10 / 0.80 / 0.20 | 431/464/469, 415/445 | 344/427/445, 337/388 | 1059/1405/1478, 1219/1331 |
+| granite-embedding-30m-english | 0.46 / 0.70 / 0.30 | 428/463/468, 413/443 | 342/427/443, 337/373 | 1028/1396/1475, 1211/1325 |
+
 ### Method notes
 
-- LongMemEval and LoCoMo figures for Qwen3, and BEAM figures for both
-  models, are offline replays of the shipped ranking over dumped score
+- LongMemEval and LoCoMo figures for Qwen3 and `leaf-mt-q8`, and BEAM
+  figures for all models, are offline replays of the shipped ranking over dumped score
   components. The replay reproduces the end-to-end MiniLM runs exactly.
 - The Qwen3 weight was picked on the DEV halves of S and M (rule fixed
   before any number was seen) and confirmed once on the TEST halves. S TEST
   had been seen at other weights before, so it is not untouched; M TEST at
   0.80 was.
 - Coding eval figures come from `tests/embedding_bakeoff.rs`.
-- Measured 16 to 20 Dec 2026 on Windows with an RTX 5070 Ti (Qwen3) and 16
+- `leaf-mt-q8` ran at its shipped int8 precision. Its vectors match fp32 at
+  a mean cosine of 0.994, the same as MiniLM's int8.
+- Measured 16 to 22 Dec 2026 on Windows with an RTX 5070 Ti (Qwen3) and 16
   CPU threads (everything else). Our own runs, not independently reproduced.
 
 ## Embedding model bake-off
