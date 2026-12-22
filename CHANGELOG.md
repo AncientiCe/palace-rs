@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.18] - 2026-12-22
+
 ### Added
 
 - **Optional embedding model `leaf-mt-q8` (MongoDB mdbr-leaf-mt, int8).** It
