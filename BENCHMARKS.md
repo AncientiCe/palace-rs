@@ -140,6 +140,10 @@ chats, and gives the README's exchange-pair row (~20 min on 16 threads):
 ```bash
 palace-bench long-mem-eval data/longmemeval/longmemeval_s_cleaned.json \
   data/out/longmemeval/s_cleaned --model minilm-l6-v2-q8 --chunking exchange
+
+# The same with the optional leaf-mt-q8 model
+palace-bench long-mem-eval data/longmemeval/longmemeval_s_cleaned.json \
+  data/out/longmemeval/s_cleaned --model leaf-mt-q8 --chunking exchange
 ```
 
 The 30 abstention (`_abs`) questions are skipped by default, leaving 470.

@@ -1,8 +1,9 @@
 //! Registry of embedding models Palace can run.
 //!
-//! Every entry is a BERT WordPiece model exported to ONNX, so one tokenizer
-//! and one inference path serve them all; entries differ in where the files
-//! live, how token vectors are pooled, and which text prefixes the model was
+//! Entries are ONNX exports of BERT WordPiece encoders or of decoder
+//! embedders with a byte-level BPE `tokenizer.json` (Qwen3-Embedding); one
+//! inference path serves them all. Entries differ in where the files live,
+//! how token vectors are pooled, and which text prefixes the model was
 //! trained with. A `(model, precision)` pair is one entry: `bge-small` and
 //! `bge-small-q8` are separate ids because they produce different vectors.
 
@@ -15,6 +16,8 @@ pub enum Pooling {
     Mean,
     /// Take the `[CLS]` token (BGE models).
     Cls,
+    /// Take the last non-padding token (decoder embedders such as Qwen3).
+    LastToken,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,10 +32,12 @@ pub struct ModelSpec {
     pub repo: &'static str,
     /// Path of the ONNX file inside `repo`.
     pub model_file: &'static str,
-    /// Path of the WordPiece vocabulary inside `repo`.
+    /// Path of the tokenizer inside `repo`: a WordPiece `vocab.txt`, or a
+    /// byte-level BPE `tokenizer.json`.
     pub vocab_file: &'static str,
     pub pooling: Pooling,
-    /// Vector length.
+    /// Vector length. A longer model output (a Matryoshka model) is cut to
+    /// it and normalized again.
     pub dim: usize,
     /// Token cap, including `[CLS]` and `[SEP]`.
     pub max_seq_len: usize,
@@ -50,6 +55,18 @@ pub struct ModelSpec {
     pub cosine_weight: f64,
     /// Hybrid-ranking weight of normalized BM25 for this model.
     pub bm25_weight: f64,
+    /// ONNX output to read: a finished sentence vector (exports with their
+    /// pooling and projection layers) or the token vectors, for exports with
+    /// several outputs (decoders also return their KV cache). Empty: pool
+    /// the first output with `pooling`.
+    pub output_name: &'static str,
+    /// Files the ONNX model loads from beside it, such as external weights.
+    pub extra_files: &'static [&'static str],
+    /// Tokenize exactly as the reference BERT tokenizer does. The first
+    /// models keep the older tokenization, which their stored vectors were
+    /// made with: it glues words across line breaks, and an unknown word
+    /// can drop pieces of the words before it.
+    pub reference_tokenizer: bool,
     /// Did not pass the release gate (coding-agent eval recall at least
     /// MiniLM's); offered for users who want to try it on their palace,
     /// where `verify` still guards the switch.
@@ -66,6 +83,10 @@ pub const DEFAULT_MODEL_ID: &str = "minilm-l6-v2-q8";
 pub const LEGACY_MODEL_ID: &str = "minilm-l6-v2";
 
 const BGE_QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
+
+/// Qwen3-Embedding takes a task instruction before each query.
+const QWEN3_QUERY_PREFIX: &str = "Instruct: Given a question about the user's past conversations, \
+retrieve the conversation excerpts that answer it\nQuery:";
 
 /// Every model Palace can run. The first entry is the default.
 ///
@@ -89,6 +110,9 @@ pub const MODELS: &[ModelSpec] = &[
         cosine_floor: 0.0,
         cosine_weight: 0.65,
         bm25_weight: 0.35,
+        output_name: "",
+        extra_files: &[],
+        reference_tokenizer: false,
         experimental: false,
         summary: "default; MiniLM in int8, same recall as fp32, smaller download, faster indexing",
     },
@@ -108,6 +132,9 @@ pub const MODELS: &[ModelSpec] = &[
         cosine_floor: 0.0,
         cosine_weight: 0.65,
         bm25_weight: 0.35,
+        output_name: "",
+        extra_files: &[],
+        reference_tokenizer: false,
         experimental: false,
         summary: "MiniLM in fp32; palaces made before 0.19 run on it",
     },
@@ -127,6 +154,9 @@ pub const MODELS: &[ModelSpec] = &[
         cosine_floor: 0.5,
         cosine_weight: 0.5,
         bm25_weight: 0.5,
+        output_name: "",
+        extra_files: &[],
+        reference_tokenizer: false,
         experimental: true,
         summary: "12 layers, ~2x slower indexing; below MiniLM on the coding eval",
     },
@@ -146,6 +176,9 @@ pub const MODELS: &[ModelSpec] = &[
         cosine_floor: 0.5,
         cosine_weight: 0.5,
         bm25_weight: 0.5,
+        output_name: "",
+        extra_files: &[],
+        reference_tokenizer: false,
         experimental: true,
         summary: "bge-small in int8; ~1.7x slower indexing than MiniLM",
     },
@@ -165,8 +198,62 @@ pub const MODELS: &[ModelSpec] = &[
         cosine_floor: 0.5,
         cosine_weight: 0.5,
         bm25_weight: 0.5,
+        output_name: "",
+        extra_files: &[],
+        reference_tokenizer: false,
         experimental: true,
         summary: "768-dim, largest download, ~3x slower indexing",
+    },
+    // Ranking settings: weight picked on LongMemEval DEV questions, then
+    // confirmed on LongMemEval M, LoCoMo and BEAM (docs/benchmarks.md). The
+    // int8 export is not offered: its vectors drift from fp32 (cosine 0.86 on
+    // average, as low as 0.80).
+    ModelSpec {
+        id: "qwen3-0.6b",
+        name: "Qwen3-Embedding-0.6B",
+        precision: "fp32",
+        repo: "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+        model_file: "onnx/model.onnx",
+        vocab_file: "tokenizer.json",
+        pooling: Pooling::LastToken,
+        dim: 1024,
+        max_seq_len: 512,
+        query_prefix: QWEN3_QUERY_PREFIX,
+        doc_prefix: "",
+        download_bytes: 2_400_598_343,
+        cosine_floor: 0.26,
+        cosine_weight: 0.8,
+        bm25_weight: 0.2,
+        output_name: "last_hidden_state",
+        extra_files: &["onnx/model.onnx_data"],
+        reference_tokenizer: false,
+        experimental: true,
+        summary:
+            "best recall on long conversations; 1024-dim, needs a GPU to index (PALACE_EMBED_GPU)",
+    },
+    // Ranking settings: floor and weight picked on LongMemEval DEV questions,
+    // then checked on LongMemEval TEST, LoCoMo and BEAM (docs/benchmarks.md).
+    ModelSpec {
+        id: "leaf-mt-q8",
+        name: "mdbr-leaf-mt",
+        precision: "int8",
+        repo: "MongoDB/mdbr-leaf-mt",
+        model_file: "onnx/model_quantized.onnx",
+        vocab_file: "vocab.txt",
+        pooling: Pooling::Mean,
+        dim: 768,
+        max_seq_len: 512,
+        query_prefix: BGE_QUERY_PREFIX,
+        doc_prefix: "",
+        download_bytes: 23_501_660,
+        cosine_floor: 0.33,
+        cosine_weight: 0.75,
+        bm25_weight: 0.25,
+        output_name: "sentence_embedding",
+        extra_files: &["onnx/model_quantized.onnx_data"],
+        reference_tokenizer: true,
+        experimental: true,
+        summary: "better recall on LongMemEval and LoCoMo at MiniLM's speed; 768-dim, vectors take 2x the space",
     },
 ];
 
@@ -249,6 +336,16 @@ mod tests {
     #[test]
     fn default_model_is_not_experimental() {
         assert!(!default_model().experimental);
+    }
+
+    #[test]
+    fn qwen3_query_prefix_matches_the_measured_instruction() {
+        let spec = find("qwen3-0.6b").expect("qwen3 entry");
+        assert_eq!(
+            spec.query_prefix,
+            "Instruct: Given a question about the user's past conversations, retrieve the \
+             conversation excerpts that answer it\nQuery:"
+        );
     }
 
     #[test]

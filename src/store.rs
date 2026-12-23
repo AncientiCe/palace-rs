@@ -498,6 +498,28 @@ pub fn get_drawer(conn: &Connection, id: &str) -> Result<Option<Drawer>> {
     }
 }
 
+/// The drawers in `ids`, by id, read in a few batched queries instead of one
+/// query each. Ids with no drawer are left out.
+pub fn get_drawers(conn: &Connection, ids: &[&str]) -> Result<HashMap<String, Drawer>> {
+    // Stays under SQLite's default limit of 999 bound parameters.
+    const BATCH: usize = 500;
+    let mut found = HashMap::with_capacity(ids.len());
+    for batch in ids.chunks(BATCH) {
+        let marks = vec!["?"; batch.len()].join(",");
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT id, wing, room, content, source_file, chunk_index, added_by, filed_at,
+                    created_at, importance, entity_metadata, hall, normalize_version, metadata
+             FROM drawers WHERE id IN ({marks})"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(batch.iter()), drawer_from_row)?;
+        for row in rows {
+            let drawer = row.context("reading drawer row")?;
+            found.insert(drawer.id.clone(), drawer);
+        }
+    }
+    Ok(found)
+}
+
 /// Return drawers adjacent to a chunk from the same source file.
 ///
 /// Scoped to `wing`/`room` in addition to `source_file`: hand-filed drawers

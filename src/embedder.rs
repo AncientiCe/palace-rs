@@ -69,13 +69,21 @@ impl BertTokenizer {
         })
     }
 
-    fn encode(&self, text: &str, max_len: usize) -> EncodedInput {
-        let cleaned = clean_and_lower(text);
+    /// `reference`: tokenize exactly as reference BERT does (see
+    /// [`ModelSpec::reference_tokenizer`]).
+    fn encode(&self, text: &str, max_len: usize, reference: bool) -> EncodedInput {
+        let cleaned = clean_and_lower(text, reference);
         let basic_tokens = basic_tokenize(&cleaned);
 
         let mut wordpieces = Vec::new();
         for token in &basic_tokens {
-            wordpiece_tokenize(token, &self.token_to_id, self.unk_id, &mut wordpieces);
+            wordpiece_tokenize(
+                token,
+                &self.token_to_id,
+                self.unk_id,
+                reference,
+                &mut wordpieces,
+            );
         }
 
         // Reserve 2 for [CLS] and [SEP]
@@ -107,9 +115,15 @@ struct EncodedInput {
     token_type_ids: Vec<i64>,
 }
 
-fn clean_and_lower(text: &str) -> String {
+fn clean_and_lower(text: &str, reference: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.nfd() {
+        // Reference BERT checks whitespace first: \t, \n and \r are control
+        // characters too, and dropping them glues the words around them.
+        if reference && is_whitespace_char(c) {
+            out.push(' ');
+            continue;
+        }
         if c.is_control() || c == '\0' {
             continue;
         }
@@ -233,6 +247,7 @@ fn wordpiece_tokenize(
     token: &str,
     vocab: &HashMap<String, i64>,
     unk_id: i64,
+    reference: bool,
     output: &mut Vec<i64>,
 ) {
     if token.is_empty() {
@@ -250,6 +265,7 @@ fn wordpiece_tokenize(
         output.push(unk_id);
         return;
     }
+    let word_start = output.len();
     let mut start = 0;
     let mut is_bad = false;
 
@@ -282,19 +298,63 @@ fn wordpiece_tokenize(
     }
 
     if is_bad {
-        // Clear any partial results and push UNK
-        output.truncate(output.len().saturating_sub(chars.len()));
+        // Drop this word's partial pieces and push UNK. The old tokenizer
+        // dropped as many pieces as the word has characters, which could
+        // eat pieces of the words before it.
+        if reference {
+            output.truncate(word_start);
+        } else {
+            output.truncate(output.len().saturating_sub(chars.len()));
+        }
         output.push(unk_id);
     }
 }
 
 // ── Embedder ────────────────────────────────────────────────────────────────
 
+/// WordPiece for BERT-family models, byte-level BPE for models that ship a
+/// `tokenizer.json` (Qwen3-Embedding).
+enum Tokenizer {
+    Bert(BertTokenizer),
+    Bpe(Box<crate::bpe_tokenizer::BpeTokenizer>),
+}
+
+impl Tokenizer {
+    fn encode(&self, text: &str, max_len: usize, reference: bool) -> EncodedInput {
+        match self {
+            Self::Bert(tokenizer) => tokenizer.encode(text, max_len, reference),
+            Self::Bpe(tokenizer) => {
+                let input_ids = tokenizer.encode_ids(text, max_len);
+                let seq_len = input_ids.len();
+                EncodedInput {
+                    input_ids,
+                    attention_mask: vec![1; seq_len],
+                    token_type_ids: vec![0; seq_len],
+                }
+            }
+        }
+    }
+
+    fn pad_id(&self) -> i64 {
+        match self {
+            Self::Bert(tokenizer) => tokenizer.pad_id,
+            Self::Bpe(tokenizer) => tokenizer.pad_id,
+        }
+    }
+}
+
 struct Embedder {
     spec: &'static ModelSpec,
-    tokenizer: BertTokenizer,
+    tokenizer: Tokenizer,
     session: Mutex<Session>,
     need_token_type_ids: bool,
+    /// Decoder exports (Qwen3) also take `position_ids`.
+    need_position_ids: bool,
+    /// Decoder exports' empty KV-cache inputs: name, heads, head size.
+    past_inputs: Vec<(String, usize, usize)>,
+    /// Token count every call is padded to, one text at a time, when the
+    /// session runs on a GPU (see [`gpu_adapter`]).
+    fixed_len: Option<usize>,
 }
 
 /// One lazily-built session per entry in [`MODELS`], by position.
@@ -350,6 +410,14 @@ fn download_model_files(spec: &ModelSpec) -> Result<(std::path::PathBuf, std::pa
     let vocab_path = retry(DOWNLOAD_ATTEMPTS, DOWNLOAD_BASE_DELAY, || {
         repo.get(spec.vocab_file).context("downloading vocab file")
     })?;
+    // External weights must sit beside the model file, where ONNX Runtime
+    // looks for them.
+    for file in spec.extra_files {
+        retry(DOWNLOAD_ATTEMPTS, DOWNLOAD_BASE_DELAY, || {
+            repo.get(file)
+                .with_context(|| format!("downloading model file {file}"))
+        })?;
+    }
 
     Ok((model_path, vocab_path))
 }
@@ -363,28 +431,120 @@ fn inference_threads() -> usize {
         .unwrap_or_else(|| available_parallelism().map(|n| n.get()).unwrap_or(1))
 }
 
+/// GPU adapter for `spec` from `PALACE_EMBED_GPU` (`0` is the first GPU).
+///
+/// Only decoder models (last-token pooling) run on a GPU: they are too slow
+/// on CPU to index a palace, and right padding to a fixed size cannot change
+/// their vectors. BERT models stay on CPU, where they are fast.
+fn gpu_adapter(spec: &ModelSpec) -> Option<i32> {
+    if spec.pooling != Pooling::LastToken {
+        return None;
+    }
+    std::env::var("PALACE_EMBED_GPU")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<i32>().ok())
+        .filter(|&adapter| adapter >= 0)
+}
+
+fn cpu_session(model_path: &std::path::Path) -> Result<Session> {
+    Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_intra_threads(inference_threads())?
+        .commit_from_file(model_path)
+        .context("loading ONNX session")
+}
+
+/// A DirectML session on `adapter` with its input shape locked to one text
+/// of `len` tokens. DirectML is fast only for the first input shape it sees
+/// and rebuilds its kernels (~160 ms) for any other, so every call is padded
+/// to the same shape: about 28 ms per query on an RTX 5070 Ti.
+#[cfg(windows)]
+fn gpu_session(model_path: &std::path::Path, adapter: i32, len: usize) -> Result<Session> {
+    let mut builder = Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_memory_pattern(false)?
+        .with_parallel_execution(false)?
+        .with_execution_providers([ort::ep::DirectML::default()
+            .with_device_id(adapter)
+            .build()
+            .error_on_failure()])?;
+    for (name, size) in [
+        ("batch_size", 1),
+        ("sequence_length", len),
+        ("total_sequence_length", len),
+        ("past_sequence_length", 0),
+    ] {
+        builder = builder.with_dimension_override(name, size as i64)?;
+    }
+    builder
+        .commit_from_file(model_path)
+        .context("loading ONNX session on the GPU")
+}
+
+#[cfg(not(windows))]
+fn gpu_session(_model_path: &std::path::Path, _adapter: i32, _len: usize) -> Result<Session> {
+    anyhow::bail!("GPU embedding needs DirectML, which Palace has on Windows only")
+}
+
 fn init_embedder(spec: &'static ModelSpec) -> Result<Embedder> {
     let (model_path, vocab_path) = download_model_files(spec)?;
 
-    let session = Session::builder()?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(inference_threads())?
-        .commit_from_file(&model_path)
-        .context("loading ONNX session")?;
+    let (session, fixed_len) = match gpu_adapter(spec) {
+        Some(adapter) => match gpu_session(&model_path, adapter, spec.max_seq_len) {
+            Ok(session) => (session, Some(spec.max_seq_len)),
+            Err(e) => {
+                tracing::warn!(error = %e, "Palace: GPU {adapter} unavailable, embedding on CPU");
+                (cpu_session(&model_path)?, None)
+            }
+        },
+        None => (cpu_session(&model_path)?, None),
+    };
 
     let need_token_type_ids = session
         .inputs()
         .iter()
         .any(|input| input.name() == "token_type_ids");
+    let need_position_ids = session
+        .inputs()
+        .iter()
+        .any(|input| input.name() == "position_ids");
+    let past_inputs = session
+        .inputs()
+        .iter()
+        .filter(|input| input.name().starts_with("past_key_values"))
+        .map(|input| {
+            let shape = input
+                .dtype()
+                .tensor_shape()
+                .context("KV-cache input is not a tensor")?;
+            anyhow::ensure!(shape.len() == 4, "unexpected KV-cache shape {shape:?}");
+            Ok((
+                input.name().to_string(),
+                usize::try_from(shape[1]).context("KV-cache heads")?,
+                usize::try_from(shape[3]).context("KV-cache head size")?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
 
-    let tokenizer =
-        BertTokenizer::from_vocab_file(&vocab_path).context("loading BERT tokenizer")?;
+    let tokenizer = if spec.vocab_file.ends_with(".json") {
+        Tokenizer::Bpe(Box::new(
+            crate::bpe_tokenizer::BpeTokenizer::from_file(&vocab_path)
+                .context("loading BPE tokenizer")?,
+        ))
+    } else {
+        Tokenizer::Bert(
+            BertTokenizer::from_vocab_file(&vocab_path).context("loading BERT tokenizer")?,
+        )
+    };
 
     Ok(Embedder {
         spec,
         tokenizer,
         session: Mutex::new(session),
         need_token_type_ids,
+        need_position_ids,
+        past_inputs,
+        fixed_len,
     })
 }
 
@@ -481,7 +641,13 @@ fn run_inference(embedder: &Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 
     let encodings: Vec<EncodedInput> = texts
         .iter()
-        .map(|text| embedder.tokenizer.encode(text, embedder.spec.max_seq_len))
+        .map(|text| {
+            embedder.tokenizer.encode(
+                text,
+                embedder.spec.max_seq_len,
+                embedder.spec.reference_tokenizer,
+            )
+        })
         .collect();
 
     let mut order: Vec<usize> = (0..encodings.len()).collect();
@@ -491,7 +657,7 @@ fn run_inference(embedder: &Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
     // batch, so a text's vector would shift with its neighbours (cosine as
     // low as 0.976). One text per call keeps a text's vector the same
     // whether it is embedded alone or with others.
-    let max_batch = if embedder.spec.precision == "int8" {
+    let max_batch = if embedder.spec.precision == "int8" || embedder.fixed_len.is_some() {
         1
     } else {
         MAX_BATCH
@@ -512,13 +678,14 @@ fn run_inference(embedder: &Embedder, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 
 /// Run one padded batch through the model.
 fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec<f32>>> {
-    let max_len = encodings
+    let longest = encodings
         .iter()
         .map(|e| e.input_ids.len())
         .max()
         .unwrap_or(0);
+    let max_len = embedder.fixed_len.unwrap_or(longest).max(longest);
     let batch_size = encodings.len();
-    let pad_id = embedder.tokenizer.pad_id;
+    let pad_id = embedder.tokenizer.pad_id();
 
     let mut ids_flat = Vec::with_capacity(batch_size * max_len);
     let mut mask_flat = Vec::with_capacity(batch_size * max_len);
@@ -538,7 +705,15 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
 
     let ids_array =
         Array::from_shape_vec((batch_size, max_len), ids_flat).context("shaping input_ids")?;
-    let mask_array = Array::from_shape_vec((batch_size, max_len), mask_flat.clone())
+    // On a locked GPU shape the model sees an all-ones mask, as it was
+    // measured; a decoder never attends to the padding on its right, and
+    // pooling still uses the real mask.
+    let mask_input = if embedder.fixed_len.is_some() {
+        vec![1i64; mask_flat.len()]
+    } else {
+        mask_flat.clone()
+    };
+    let mask_array = Array::from_shape_vec((batch_size, max_len), mask_input)
         .context("shaping attention_mask")?;
 
     let mut session_inputs = ort::inputs![
@@ -554,19 +729,47 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
             Value::from_array(type_ids_array)?.into(),
         ));
     }
+    if embedder.need_position_ids {
+        let positions: Vec<i64> = (0..batch_size).flat_map(|_| 0..max_len as i64).collect();
+        let positions = Array::from_shape_vec((batch_size, max_len), positions)
+            .context("shaping position_ids")?;
+        session_inputs.push(("position_ids".into(), Value::from_array(positions)?.into()));
+    }
+    for (name, heads, head_size) in &embedder.past_inputs {
+        let empty = ndarray::Array4::<f32>::zeros((batch_size, *heads, 0, *head_size));
+        session_inputs.push((name.clone().into(), Value::from_array(empty)?.into()));
+    }
 
     let mut session = embedder
         .session
         .lock()
         .map_err(|e| anyhow::anyhow!("session lock poisoned: {e}"))?;
-    let outputs = session
-        .run(session_inputs)
-        .context("running ONNX inference")?;
+    // Decoder exports also return their KV cache; ask for the named output
+    // only, so those tensors are not handed back.
+    let options = if embedder.past_inputs.is_empty() || embedder.spec.output_name.is_empty() {
+        None
+    } else {
+        Some(ort::session::RunOptions::new()?.with_outputs(
+            ort::session::run_options::OutputSelector::no_default().with(embedder.spec.output_name),
+        ))
+    };
+    let outputs = match &options {
+        Some(options) => session.run_with_options(session_inputs, options),
+        None => session.run(session_inputs),
+    }
+    .context("running ONNX inference")?;
 
-    let output_tensor = outputs
-        .values()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("model returned no outputs"))?;
+    let output_tensor = if embedder.spec.output_name.is_empty() {
+        outputs
+            .values()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("model returned no outputs"))?
+    } else {
+        outputs
+            .get(embedder.spec.output_name)
+            .map(|value| value.view())
+            .ok_or_else(|| anyhow::anyhow!("model has no output {}", embedder.spec.output_name))?
+    };
 
     let output_array = output_tensor
         .try_extract_array::<f32>()
@@ -591,6 +794,7 @@ fn run_batch(embedder: &Embedder, encodings: &[&EncodedInput]) -> Result<Vec<Vec
             match embedder.spec.pooling {
                 Pooling::Mean => mean_pool(output_3d.view(), &mask_flat, max_len),
                 Pooling::Cls => cls_pool(output_3d.view()),
+                Pooling::LastToken => last_token_pool(output_3d.view(), &mask_flat, max_len),
             }
         }
         _ => return Err(anyhow::anyhow!("unexpected output tensor shape: {shape:?}")),
@@ -648,6 +852,31 @@ fn cls_pool(output: ndarray::ArrayView3<f32>) -> Vec<Vec<f32>> {
         .collect()
 }
 
+/// Take each sequence's last non-padding token vector, L2-normalized.
+/// Batches pad on the right, so that is the token at `mask length - 1`.
+fn last_token_pool(
+    output: ndarray::ArrayView3<f32>,
+    mask_flat: &[i64],
+    max_len: usize,
+) -> Vec<Vec<f32>> {
+    output
+        .outer_iter()
+        .enumerate()
+        .map(|(i, sequence)| {
+            let len = mask_flat[i * max_len..(i + 1) * max_len]
+                .iter()
+                .filter(|&&m| m != 0)
+                .count();
+            let last: Vec<f32> = sequence
+                .row(len.saturating_sub(1))
+                .iter()
+                .copied()
+                .collect();
+            l2_normalize(&last)
+        })
+        .collect()
+}
+
 fn l2_normalize(v: &[f32]) -> Vec<f32> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     let epsilon = 1e-12;
@@ -668,7 +897,17 @@ pub fn embed_query_with(spec: &'static ModelSpec, query: &str) -> Result<Vec<f32
     run_inference(embedder, &[text.as_str()])
         .context("embedding query")?
         .pop()
+        .map(|vector| fit_dim(spec, vector))
         .ok_or_else(|| anyhow::anyhow!("embedding returned empty result"))
+}
+
+/// Cut a model's output to `spec.dim` and normalize it again. Matryoshka
+/// models front-load their vectors, so a prefix is a smaller embedding.
+pub fn fit_dim(spec: &ModelSpec, vector: Vec<f32>) -> Vec<f32> {
+    if vector.len() <= spec.dim {
+        return vector;
+    }
+    l2_normalize(&vector[..spec.dim])
 }
 
 /// Embed one stored document (drawer, preference span, closet topic) with
@@ -686,6 +925,18 @@ pub fn embed_documents(texts: &[&str]) -> Result<Vec<Vec<f32>>> {
 
 /// Embed stored documents with `spec`, adding the model's document prefix.
 pub fn embed_documents_with(spec: &'static ModelSpec, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+    Ok(embed_documents_full_with(spec, texts)?
+        .into_iter()
+        .map(|vector| fit_dim(spec, vector))
+        .collect())
+}
+
+/// [`embed_documents_with`] before [`fit_dim`]: the model's whole output,
+/// which models differing only in `dim` can share.
+pub fn embed_documents_full_with(
+    spec: &'static ModelSpec,
+    texts: &[&str],
+) -> Result<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Ok(vec![]);
     }
@@ -723,8 +974,10 @@ pub fn vec_to_blob(v: &[f32]) -> Vec<u8> {
 
 /// Deserialize a BLOB back to a f32 vector.
 pub fn blob_to_vec(blob: &[u8]) -> Vec<f32> {
-    blob.chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    blob.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect()
 }
 
@@ -825,7 +1078,7 @@ mod tests {
     #[test]
     fn wordpiece_splits_a_word_into_known_pieces() {
         let mut out = Vec::new();
-        wordpiece_tokenize("abba", &tiny_vocab(), 0, &mut out);
+        wordpiece_tokenize("abba", &tiny_vocab(), 0, false, &mut out);
         assert_eq!(out, vec![1, 4, 4, 2]);
     }
 
@@ -837,7 +1090,7 @@ mod tests {
         let word = "ab".repeat(13_000);
         let started = std::time::Instant::now();
         let mut out = vec![7];
-        wordpiece_tokenize(&word, &tiny_vocab(), 0, &mut out);
+        wordpiece_tokenize(&word, &tiny_vocab(), 0, false, &mut out);
         assert_eq!(out, vec![7, 0], "earlier pieces kept, one [UNK] added");
         assert!(
             started.elapsed() < Duration::from_millis(50),
@@ -849,8 +1102,80 @@ mod tests {
     #[test]
     fn wordpiece_keeps_a_word_of_exactly_one_hundred_characters() {
         let mut out = Vec::new();
-        wordpiece_tokenize(&"a".repeat(100), &tiny_vocab(), 0, &mut out);
+        wordpiece_tokenize(&"a".repeat(100), &tiny_vocab(), 0, false, &mut out);
         assert_eq!(out.len(), 100, "100 characters is still split into pieces");
+    }
+
+    /// A tokenizer over a hand-made vocab, so ids are easy to read.
+    fn tiny_tokenizer() -> BertTokenizer {
+        let words = [
+            "[PAD]", "[UNK]", "[CLS]", "[SEP]", "hello", "world", "un", "##able", "!",
+        ];
+        BertTokenizer {
+            token_to_id: words
+                .iter()
+                .enumerate()
+                .map(|(i, w)| (w.to_string(), i as i64))
+                .collect(),
+            cls_id: 2,
+            sep_id: 3,
+            unk_id: 1,
+            pad_id: 0,
+        }
+    }
+
+    #[test]
+    fn reference_tokenizer_keeps_words_on_separate_lines_apart() {
+        let tok = tiny_tokenizer();
+        for text in ["hello\nworld", "hello\r\nworld", "hello\tworld"] {
+            assert_eq!(
+                tok.encode(text, 512, true).input_ids,
+                vec![2, 4, 5, 3],
+                "text {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reference_tokenizer_keeps_words_before_an_unknown_word() {
+        // "unabx" matches "un" then fails: the whole word becomes [UNK],
+        // and "hello world" before it keeps its ids.
+        let tok = tiny_tokenizer();
+        assert_eq!(
+            tok.encode("hello world unabx", 512, true).input_ids,
+            vec![2, 4, 5, 1, 3]
+        );
+        assert_eq!(
+            tok.encode("unable!", 512, true).input_ids,
+            vec![2, 6, 7, 8, 3]
+        );
+    }
+
+    #[test]
+    fn older_tokenizer_is_unchanged_for_the_first_models() {
+        // Stored vectors of existing palaces were made this way: the line
+        // break glues the words, and the unknown word eats earlier pieces.
+        let tok = tiny_tokenizer();
+        assert_eq!(
+            tok.encode("hello\nworld", 512, false).input_ids,
+            vec![2, 1, 3]
+        );
+        assert_eq!(
+            tok.encode("hello world unabx", 512, false).input_ids,
+            vec![2, 1, 3]
+        );
+    }
+
+    #[test]
+    fn fit_dim_cuts_and_normalizes_longer_outputs() {
+        let spec = ModelSpec {
+            dim: 2,
+            ..*crate::embedding_models::default_model()
+        };
+        let cut = fit_dim(&spec, vec![3.0, 4.0, 12.0]);
+        assert_eq!(cut.len(), 2);
+        assert!((cut[0] - 0.6).abs() < 1e-6 && (cut[1] - 0.8).abs() < 1e-6);
+        assert_eq!(fit_dim(&spec, vec![1.0, 0.0]), vec![1.0, 0.0]);
     }
 
     #[test]
@@ -875,6 +1200,23 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn last_token_pool_takes_the_last_unpadded_token() {
+        // batch=2, seq=3, dim=2. Row 0 has two real tokens, row 1 three.
+        let output = ndarray::Array3::from_shape_vec(
+            (2, 3, 2),
+            vec![9.0, 9.0, 3.0, 4.0, 99.0, 99.0, 9.0, 9.0, 9.0, 9.0, 0.0, 2.0],
+        )
+        .unwrap();
+        let mask_flat = [1i64, 1, 0, 1, 1, 1];
+
+        let pooled = last_token_pool(output.view(), &mask_flat, 3);
+
+        assert_eq!(pooled.len(), 2);
+        assert!((pooled[0][0] - 0.6).abs() < 1e-6 && (pooled[0][1] - 0.8).abs() < 1e-6);
+        assert!(pooled[1][0].abs() < 1e-6 && (pooled[1][1] - 1.0).abs() < 1e-6);
     }
 
     #[test]

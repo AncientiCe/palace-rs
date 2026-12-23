@@ -124,5 +124,3 @@ Fix any failure before marking the task complete.
 | Close running instances | Stop any long-running verification processes when done |
 | Keep changelog current | Add `### Added/Changed/Fixed` entries under `## [Unreleased]` in `CHANGELOG.md` as you build |
 | Plugin version | Each release bumps `plugin/.claude-plugin/plugin.json` `version` to match `Cargo.toml` |
-
-@RTK.md

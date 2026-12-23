@@ -7,7 +7,7 @@
   <a href="https://github.com/AncientiCe/palace-rs/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/AncientiCe/palace-rs?sort=semver"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Platforms: Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational">
-  <img alt="Rust 1.82+" src="https://img.shields.io/badge/rust-1.82%2B-orange?logo=rust">
+  <img alt="Rust 1.91+" src="https://img.shields.io/badge/rust-1.91%2B-orange?logo=rust">
   <a href="https://registry.modelcontextprotocol.io"><img alt="Listed in the MCP registry" src="https://img.shields.io/badge/MCP-registry-8250df"></a>
   <a href="https://mcpservers.org/servers/ancientice/palace-rs"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
   <a href="https://glama.ai/mcp/servers/AncientiCe/palace-rs"><img alt="palace-rs MCP server on Glama" src="https://glama.ai/mcp/servers/AncientiCe/palace-rs/badges/score.svg"></a>
@@ -18,6 +18,15 @@
   <b>Local-first memory for coding agents.</b><br>
   Your agent remembers decisions, fixes, commands, and preferences between sessions.<br>
   One binary, one SQLite file, no API keys, no cloud.
+</p>
+
+<p align="center">
+  <b>99.1% R@5 on <a href="#longmemeval">LongMemEval S</a></b> with the optional <code>leaf-mt-q8</code> model, 98.7% with the default.<br>
+  No re-ranker, no LLM, no API calls. Both models are under 25 MB and run on your CPU.
+</p>
+
+<p align="center">
+  <b>For teams:</b> <a href="https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=trial_60d&utm_content=top">Palace Server</a>, shared self-hosted memory. 60-day trial, no card.
 </p>
 
 <p align="center">
@@ -97,10 +106,12 @@ irm https://raw.githubusercontent.com/AncientiCe/palace-rs/main/scripts/install.
 
 The scripts download the matching GitHub Release binary, verify its SHA-256
 checksum, and install it. To upgrade later, run the same command again.
-The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+);
-on an older system, build from source.
+The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+).
+Older systems such as Ubuntu 22.04 can't run Palace, not even built from
+source: the ONNX Runtime library it links needs glibc 2.38 or newer. On Linux
+ARM64 there is no release binary yet, so build from source (below).
 
-**Homebrew (macOS Apple Silicon / Linux)**
+**Homebrew (macOS Apple Silicon / Linux x86_64)**
 
 ```bash
 brew tap AncientiCe/palace
@@ -127,7 +138,9 @@ above, Claude Code users can add Palace as a plugin instead of running
 ```
 
 The plugin brings the MCP server and the memory hooks, and calls `palace` from
-your `PATH`. It can't write `~/.claude/CLAUDE.md`, so run `palace install` too
+your `PATH`. It also needs Node.js (`node` on your `PATH`): the plugin starts
+the MCP server and the hooks through a small Node script, and without `node`
+they fail to start without an error message. It can't write `~/.claude/CLAUDE.md`, so run `palace install` too
 if you want the always-on rule. While the plugin is enabled, `palace install`
 writes only the rule and removes its own Claude Code MCP entry and hooks, so
 nothing runs twice. Hooks left in `settings.json` by an earlier install stay
@@ -135,22 +148,35 @@ silent while the plugin is on.
 
 **MCP registry / MCPB bundle.** Palace is listed in the official
 [MCP registry](https://registry.modelcontextprotocol.io) as
-`io.github.ancientice/palace-rs`. Each release also ships a `palace-<version>.mcpb`
+`io.github.AncientiCe/palace-rs`. Each release also ships a `palace-<version>.mcpb`
 bundle (Linux x86_64, macOS arm64, Windows x86_64) for one-click install in
 MCPB-aware hosts such as Claude Desktop.
 
 **From source**
+
+With Rust 1.91 or newer, install the published crate:
+
+```bash
+cargo install palace-rs --locked   # installs the palace binary into ~/.cargo/bin
+```
+
+Or build a checkout:
 
 ```bash
 git clone https://github.com/AncientiCe/palace-rs && cd palace-rs
 cargo build --release   # binary at target/release/palace
 ```
 
+On Linux the build also needs a C/C++ compiler, `pkg-config` and the OpenSSL
+headers (`build-essential pkg-config libssl-dev` on Debian and Ubuntu).
+
 | Platform | Status |
 |---|---|
 | Linux x86_64 | Supported (glibc 2.39 or newer) |
+| Linux ARM64 | No release binary yet; build from source (not tested) |
 | macOS Apple Silicon | Supported |
 | Windows x86_64 | Supported |
+| Windows ARM64 | Supported (install script) |
 | macOS Intel | Not supported (no ONNX Runtime build) |
 
 The embedding model (~23 MB) downloads from Hugging Face the first time you
@@ -243,11 +269,33 @@ loses memory.
 | `bge-small` | bge-small-en-v1.5 | fp32 | Experimental, about 2x slower indexing |
 | `bge-small-q8` | bge-small-en-v1.5 | int8 | Experimental |
 | `bge-base-q8` | bge-base-en-v1.5 | int8 | Experimental, 768-dim |
+| `leaf-mt-q8` | mdbr-leaf-mt | int8 | Optional, better recall than MiniLM on LongMemEval and LoCoMo at the same speed on CPU; 768-dim, 24 MB download |
+| `qwen3-0.6b` | Qwen3-Embedding-0.6B | fp32 | Optional, best recall on long conversations; 1024-dim, 2.4 GB download, needs a GPU to index |
 
-Experimental models scored below MiniLM on the coding-agent eval and about
-level on probes from a real palace (see the
-[bake-off](#embedding-model-bake-off)). You can try them on your own palace:
-verification decides whether it switches.
+The BGE models scored below MiniLM on the coding-agent eval and about level
+on probes from a real palace (see the [bake-off](#embedding-model-bake-off)).
+You can try them on your own palace: verification decides whether it
+switches.
+
+`leaf-mt-q8` needs no GPU. It beats MiniLM on LongMemEval M and LoCoMo and is
+level on BEAM sessions, but returns about 2 points fewer of BEAM's evidence
+turns within 8,000 tokens (see
+[docs/benchmarks.md](docs/benchmarks.md#embedding-models-compared)). Its
+vectors take twice the space of MiniLM's. On a copy of a real palace (12,613
+drawers) it scored 0.675 at recall@5 on the verify probes against MiniLM's
+0.690, so `migrate` stopped after verify. If that happens on yours, check the
+recall lines, then keep MiniLM or run `palace embeddings cutover --force`.
+
+`qwen3-0.6b` beats MiniLM on LongMemEval M, LoCoMo, BEAM and the coding-agent
+eval and ties it on LongMemEval S (see
+[docs/benchmarks.md](docs/benchmarks.md#embedding-models-compared)). It is off
+unless you migrate to it: a 0.6B decoder is too slow to index a palace on
+CPU, so set `PALACE_EMBED_GPU=0` (the first GPU; Windows, through DirectML)
+for the process that runs the migration and the server. Queries then take
+about 30 ms. Each model ranks with its own cosine floor and cosine/BM25
+weights, so switching models also switches the weights. Its query latency is
+above the default verify budget, so `migrate` usually stops after verify:
+check the recall lines, then run `palace embeddings cutover --force`.
 
 ```bash
 palace embeddings list                       # models, which is active, which are downloaded
@@ -360,7 +408,7 @@ have. Use `--client <name>` to configure one explicitly.
 | Goose | `goose` | Goose `config.yaml` (`extensions`) | Goose `.goosehints` | `~/.agents/plugins/palace` (save nudge only; Goose hooks can't inject context; needs `sh` on Windows) |
 | Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/memories/global_rules.md` | None. Cascade hooks can't inject context. Devin Local reuses the Claude Code hooks. |
 | Antigravity | `antigravity` | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/rules/palace.md` (always on; `~/.gemini/GEMINI.md` is left to Gemini CLI) | None yet. The always-on rule carries the protocol. |
-| Claude Desktop | `claude-desktop` | `claude_desktop_config.json` | `~/.claude/CLAUDE.md` | None. Use the [MCP prompts](#mcp-prompts) instead. |
+| Claude Desktop | `claude-desktop` | `claude_desktop_config.json` | `~/.claude/CLAUDE.md` | None. Add the [Claude Chat instructions](#claude-chat) instead. |
 
 Rule files are written as a managed block. Your existing content is kept.
 
@@ -410,6 +458,42 @@ claude mcp add palace -- palace mcp
 
 </details>
 
+### Claude Chat
+
+Chat in the Claude desktop app has no hooks and doesn't read `CLAUDE.md`, so
+Claude can have the Palace tools and still not use them until you ask. A short
+note in your Claude instructions tells it when to use them:
+
+1. Connect Palace to the desktop app (macOS or Windows), then fully quit and
+   reopen it:
+
+   ```bash
+   palace install --client claude-desktop
+   ```
+
+2. In Claude, open **Settings → Your Claude → Instructions**, paste this and
+   save:
+
+   ```text
+   Palace is my long-term memory, available through the palace_* tools. If they
+   are listed by name only, load them with tool search first.
+   - Before your first answer in a chat about my work, projects, people, plans or
+     past decisions, call palace_session_context (agent_name "claude-chat") and
+     palace_search with the topic. Do this without being asked.
+   - Search Palace before saying you don't know something about me or my history.
+   - When I make a decision or state a preference, save it with palace_remember.
+   - After substantial work, call palace_diary_write with a short summary.
+   - If the palace_* tools are not available, say so once and carry on.
+   ```
+
+3. Start a new chat and ask about something Palace already holds, such as
+   "What did we decide about the database schema?" Claude should call
+   `palace_search` before it answers.
+
+`palace install` can't do step 2 for you: the instructions are stored in your
+Claude account, not in a file on your machine. Palace itself runs on your
+computer, so the tools are only available while the desktop app can reach it.
+
 ### MCP prompts
 
 Claude Desktop cannot run hooks, so the server offers two prompts in its
@@ -441,7 +525,7 @@ override it for one process.
 ### Remote mode (shared team memory)
 
 By default, `palace mcp` serves your local palace. Remote mode turns it into a
-stdio-to-HTTP bridge to a shared [Palace Server](https://palacememory.com),
+stdio-to-HTTP bridge to a shared [Palace Server](https://palacememory.com/?utm_source=github&utm_medium=readme&utm_campaign=remote_mode),
 the commercial, self-hosted team edition. Client registrations do not change.
 
 ```bash
@@ -461,7 +545,7 @@ palace local            # back to the local palace
 Try this with one teammate and one ticket. Give both agents access to the
 same investigation on your own infrastructure. The team trial includes 10
 seats for 60 days, with no credit card:
-[Start the team trial](https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=team_trial_14d).
+[Start the team trial](https://palacememory.com/trial?utm_source=github&utm_medium=readme&utm_campaign=trial_60d&utm_content=remote_mode).
 
 ---
 
@@ -478,6 +562,7 @@ Run `palace <command> --help` for every flag.
 | `palace doctor` | Check the binary, database, MCP configs, and rules |
 | `palace seed-adoption-facts` | Seed knowledge-graph facts that make agent recall measurable |
 | `palace feedback` | Open a pre-filled public GitHub discussion to share feedback (`--no-open` prints the link, `--done` pauses the reminder after you posted) |
+| `palace report slow-search` | Draft a GitHub issue about the latest search over 1 s: counts, sizes and timings only (`--submit` opens it pre-filled; you post it yourself) |
 
 **Adding memory**
 
@@ -696,7 +781,9 @@ Settings load in this order: environment variables, then
 | `PALACE_RERANK_MODEL` | built-in | Override the reranker model |
 | `PALACE_ENTITY_LANGUAGES` | `en` | Comma-separated languages for entity detection |
 | `PALACE_GAIN_DISABLED` | off | `1` turns off usage recording |
-| `PALACE_FEEDBACK_DISABLED` | off | `1` stops the feedback-link hint in `palace_session_context` |
+| `PALACE_FEEDBACK_DISABLED` | off | `1` stops the feedback-link hint in `palace_session_context`, and the slow-search hint |
+| `PALACE_SLOW_SEARCH_DISABLED` | off | `1` stops recording slow searches and the hint to report them |
+| `PALACE_SLOW_SEARCH_MS` | `1000` | Search time (after the model is loaded) above which a search counts as slow |
 | `PALACE_PROJECT` | auto | Project name used for gain attribution when a call names no `project_path` or project wing |
 | `PALACE_SOURCE_DIR` | `~/Desktop/transcripts` | Default source for `palace split` |
 | `PALACE_MINE_TRACE` | off | `1` prints per-stage mining timings |
@@ -753,21 +840,20 @@ The test reports `recall@1` and `recall@5`, and fails if retrieval drops below
 a fixed threshold. It answers the question that matters: can a coding agent
 find the right project context when it needs it?
 
-**This eval is partly tuned, on purpose.** The ranker's coding-agent boosts
-include a handful of phrases taken from the eval's own questions (such as
-"explain themselves", "proof priority" and "release theme"), so the tuned
-scores here and in the bake-off below are higher than general ranking alone
-would give. We keep them until general improvements reach the same numbers, then
-remove them. Measured on the same code with those phrases removed:
+**This eval is not tuned.** The ranker used to carry a handful of phrases
+taken from the eval's own questions (such as "explain themselves", "proof
+priority" and "release theme"); they are gone, and these are the scores
+without them:
 
-| Mode | With the eval phrases (tuned) R@1 / R@5 | Without them R@1 / R@5 |
-|---|---:|---:|
-| Keyword-only (this test) | 0.863 / 1.000 | 0.804 / 0.961 |
-| `minilm-l6-v2` | 0.902 / 1.000 | 0.902 / 1.000 |
-| `minilm-l6-v2-q8` | 0.922 / 1.000 | 0.902 / 1.000 |
+| Mode | R@1 / R@5 |
+|---|---:|
+| Keyword-only (this test) | 0.804 / 0.961 |
+| `minilm-l6-v2` | 0.882 / 1.000 |
+| `minilm-l6-v2-q8` | 0.882 / 1.000 |
 
-The phrases have no effect outside this eval: real-palace probes and every
-per-session LongMemEval ranking are identical with and without them.
+With the phrases the eval scored 0.863 keyword-only and 0.902 with
+`minilm-l6-v2-q8`: they bought three questions and one question of the 51,
+and nothing outside this eval.
 
 ### Embedding model bake-off
 
@@ -781,22 +867,25 @@ PALACE_RUN_BAKEOFF=1 PALACE_BAKEOFF_DB=~/.palace/palace/palace.db \
   cargo test --release --test embedding_bakeoff -- --nocapture
 ```
 
-| Model | Coding eval R@1 / R@5 (tuned) | Palace probes R@1 / R@5 | Indexing | Query p95 |
+| Model | Coding eval R@1 / R@5 | Palace probes R@1 / R@5 | Indexing | Query p95 |
 |---|---:|---:|---:|---:|
-| `minilm-l6-v2-q8` (default) | **0.922** / 1.000 | **0.900** / 0.970 | **150 drawers/s** | 2.0 ms |
-| `minilm-l6-v2` | **0.922** / 1.000 | 0.890 / 0.975 | 132 drawers/s | 2.1 ms |
-| `bge-small` | 0.882 / 1.000 | **0.905 / 0.980** | 68 drawers/s | 5.9 ms |
-| `bge-small-q8` | 0.882 / 1.000 | 0.890 / 0.980 | 79 drawers/s | 4.5 ms |
-| `bge-base-q8` | 0.882 / 1.000 | 0.900 / 0.980 | 40 drawers/s | 6.5 ms |
+| `minilm-l6-v2-q8` (default) | **0.882** / 1.000 | 0.890 / 0.985 | **152 drawers/s** | **2.0 ms** |
+| `minilm-l6-v2` | **0.882** / 1.000 | 0.900 / 0.985 | 128 drawers/s | 2.4 ms |
+| `bge-small` | 0.843 / 1.000 | **0.920** / 0.985 | 59 drawers/s | 6.7 ms |
+| `bge-small-q8` | 0.843 / 1.000 | 0.915 / 0.985 | 69 drawers/s | 5.7 ms |
+| `bge-base-q8` | 0.843 / 1.000 | 0.915 / 0.985 | 37 drawers/s | 6.8 ms |
 
-Hybrid recall, 400 drawers sampled from a 10,800-drawer palace, Windows,
-16 threads. int8 models embed one text per call: their activation scales
+Hybrid recall, 400 drawers sampled from a palace of about 14,300 drawers,
+Windows, 16 threads, measured 29 Nov 2026. The probes are sampled from a live
+palace, so they shift a little as it grows. int8 models embed one text per call: their activation scales
 cover the whole batch, so batching would make a text's vector depend on its
-neighbours. On longer drawers (the synthetic speed corpus) q8 indexes about
-1.7x faster than fp32. BGE ranks best with a 0.5 cosine floor and an even cosine/BM25
+neighbours. On this palace's drawers q8 indexed about 1.2x faster than fp32;
+on the longer drawers of the synthetic speed corpus it was about 1.7x faster
+(October). BGE ranks best with a 0.5 cosine floor and an even cosine/BM25
 split, which its registry entry carries. A model ships as non-experimental
 only if it matches MiniLM on the coding-agent eval, so the BGE models stay
-experimental for now; on real-palace probes they are about level. `verify`
+experimental for now. On real-palace probes they are slightly ahead at R@1
+(3 to 6 more of the 200 probes) and index about half as fast. `verify`
 measures the same thing on your own palace before it switches.
 
 ### LongMemEval
@@ -808,45 +897,60 @@ questions are excluded, as is standard.
 | Configuration | Model | R@1 | R@5 | R@10 |
 |---|---|---:|---:|---:|
 | `oracle` split (sanity check) | `minilm-l6-v2` | 1.000 | 1.000 | 1.000 |
-| One drawer per session | `minilm-l6-v2` | 0.896 | 0.981 | 0.991 |
-| One drawer per session | `minilm-l6-v2-q8` | 0.898 | 0.981 | 0.991 |
-| **Exchange pairs**, as Palace mines chats | `minilm-l6-v2-q8` | **0.915** | **0.987** | **0.996** |
+| One drawer per session (October) | `minilm-l6-v2` | 0.896 | 0.981 | 0.991 |
+| One drawer per session (October) | `minilm-l6-v2-q8` | 0.898 | 0.981 | 0.991 |
+| **Exchange pairs**, as Palace mines chats | `minilm-l6-v2-q8` (default) | 0.913 | 0.987 | **0.996** |
+| **Exchange pairs**, as Palace mines chats | `leaf-mt-q8` (optional) | **0.926** | **0.991** | 0.994 |
 
-The exchange-pair row is how Palace actually stores conversations: each
+No re-ranker and no LLM in any row. At R@5 `leaf-mt-q8` finds 466 of the 470
+and MiniLM 464, a gap too small to be statistically significant.
+
+The exchange-pair rows are how Palace actually stores conversations: each
 session goes through the same normaliser and chunker as `palace mine-convos`
 (one chunk per user turn and its reply), and a session ranks by
 its best chunk. The per-session rows are the usual LongMemEval granularity,
-for comparison with other systems.
+for comparison with other systems. The MiniLM exchange-pair row is from 29 Nov
+2026; its R@1 was 0.915 before a November chunking fix moved one temporal
+question to second place. The `leaf-mt-q8` row is from December, an offline
+replay of the same ranking that reproduces the MiniLM row exactly.
+
+[docs/benchmarks.md](docs/benchmarks.md) has the full results: LongMemEval
+`s_cleaned` and `m_cleaned` with `recall_all` and evidence-turn recall,
+LoCoMo, and BEAM at 100K, 500K and 1M tokens.
 
 <details>
 <summary>Method and per-type results</summary>
 
 - **Granularity:** as in each row. Nothing is filtered, summarised, or
   extracted by an LLM; user and assistant turns are stored together.
-- **Embedder:** MiniLM-L6-v2 (384-dim, ONNX, full precision or int8),
-  512-token cap, local.
+- **Embedder:** MiniLM-L6-v2 (384-dim, ONNX, full precision or int8) or
+  mdbr-leaf-mt (768-dim, ONNX, int8), 512-token cap, local.
 - **Retrieval:** Palace's normal hybrid search (BM25 fused with cosine plus the
   ranking boosts), top-K 10. Each question is asked on its own
   `question_date`, and each drawer is dated by its session, so relative
   dates ("two weeks ago") resolve as they would in a live palace.
-- **No LLM at any stage**, no GPU. Nothing was tuned on `s_cleaned`: the one
+- **No LLM and no re-ranker at any stage**, and neither model needs a GPU.
+- **Tuning:** nothing in the MiniLM rows was tuned on `s_cleaned`: the one
   ranking weight chosen on LongMemEval data (how much a session's other
   matching chunks count) was picked on the `m_cleaned` split together with
-  probes from a real palace, then frozen before this run.
+  probes from a real palace, then frozen before this run. `leaf-mt-q8`'s
+  cosine floor and weights were picked on half of the `s_cleaned` and
+  `m_cleaned` questions. On the other 231 `s_cleaned` questions it finds 231
+  at R@5 and MiniLM 229.
 - **Metric:** `recall_any@K` at session granularity. The five drawers behind
   R@5 hold about 1,700 tokens between them, 1.3% of the haystack.
   [docs/benchmarks.md](docs/benchmarks.md) also reports `recall_all@K`, where
   every gold session has to be in the top K.
 - **Hardware:** Windows, 16 threads.
 
-| Question type | Per session, `minilm-l6-v2` R@1 / R@5 | Exchange pairs, `q8` R@1 / R@5 |
+| Question type | Per session, `minilm-l6-v2` R@1 / R@5 (October) | Exchange pairs, `q8` R@1 / R@5 |
 |---|---:|---:|
 | knowledge-update | 0.944 / 1.000 | 0.958 / 1.000 |
 | multi-session | 0.909 / 0.983 | 0.909 / 0.992 |
 | single-session-assistant | 1.000 / 1.000 | 1.000 / 1.000 |
 | single-session-preference | 0.633 / 0.867 | 0.767 / 0.933 |
 | single-session-user | 0.922 / 1.000 | 0.984 / 1.000 |
-| temporal-reasoning | 0.858 / 0.976 | 0.858 / 0.976 |
+| temporal-reasoning | 0.858 / 0.976 | 0.850 / 0.976 |
 
 The `oracle` split only contains the gold sessions, so it checks the pipeline
 rather than measuring retrieval. Preference questions are the weakest
@@ -884,6 +988,14 @@ convention question account for the difference.
   Otherwise it returns after another 5 sessions, at most once a week, and
   after 3 unanswered hints at most once a month. Set
   `PALACE_FEEDBACK_DISABLED=1` to never see the hint.
+- **Slow-search reports are drafts you post yourself.** When a search takes
+  over 1 second (after the model is loaded), Palace keeps that measurement
+  locally. Once 3 searches have been slow within 7 days, and at most once a
+  week, it suggests `palace report slow-search`. That prints a draft issue with your Palace
+  version, OS, embedding model, drawer, wing and room counts, database size
+  and the search's timings. It never includes queries, memory text, wing or
+  room names, or paths. `--submit` opens it as a pre-filled GitHub issue that
+  you read and post. Set `PALACE_SLOW_SEARCH_DISABLED=1` to turn it off.
 - **Back up** with `palace export`, or copy `palace.db`.
 - **Delete** a single memory with `palace_forget`, or everything by removing
   `~/.palace`.
@@ -898,6 +1010,7 @@ mine a repository.
 | Problem | Fix |
 |---|---|
 | The agent never calls Palace | Run `palace doctor`, then fully restart the agent app. In the Codex CLI, run `/hooks` once to trust the hooks. |
+| Claude Chat only uses Palace when asked | Add the [Claude Chat instructions](#claude-chat) to your Claude settings, then start a new chat. |
 | `palace: command not found` | Open a new terminal so `PATH` picks up the install directory, or run `palace doctor` with the full path. |
 | No search results | Check `palace status`. If the project has no drawers, run `palace init <dir> --yes --auto-mine`. |
 | Results are out of date | Run `palace mine <dir>` again (only changed files are processed), or keep `palace watch <dir>` running. |
@@ -915,7 +1028,8 @@ mine a repository.
 No. After `palace install`, hooks inject relevant memory at session start, when
 you send a prompt, and while the agent reads code. The installed rule tells the
 agent to search memory before answering history questions and to save what it
-learned afterwards.
+learned afterwards. Claude Chat has no hooks, so it needs a
+[one-time setup](#claude-chat).
 
 </details>
 

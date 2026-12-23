@@ -6,6 +6,138 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.18] - 2026-12-22
+
+### Added
+
+- **Optional embedding model `leaf-mt-q8` (MongoDB mdbr-leaf-mt, int8).** It
+  runs on CPU at MiniLM's speed and ranks with its own settings (cosine floor
+  0.33, cosine weight 0.75, BM25 0.25). It finds more sessions than MiniLM on
+  LongMemEval M and LoCoMo, and is level on BEAM sessions. On BEAM it returns
+  about 2 points fewer evidence turns within 8,000 tokens. MiniLM stays the
+  default. Vectors have 768 dimensions, so they take twice the space. Switch a
+  palace with `palace embeddings migrate leaf-mt-q8`. Verify may stop the
+  switch: on a copy of a real palace leaf-mt scored 0.675 at recall@5 on the
+  probes and MiniLM 0.690. `palace embeddings cutover --force` switches anyway.
+
+### Fixed
+
+- **Finer cosine scores for models with a floor.** Cosine is now rounded after
+  it is rescaled from the model's floor, not before. This can reorder
+  near-ties for the BGE models and `qwen3-0.6b`. MiniLM's floor is 0, so its
+  ranking does not change.
+
+## [0.20.17] - 2026-12-21
+
+### Added
+
+- **Optional embedding model `qwen3-0.6b` (Qwen3-Embedding-0.6B, fp32).** It
+  ranks with its own settings (cosine floor 0.26, cosine weight 0.80, BM25
+  0.20) and beats MiniLM on LongMemEval M, LoCoMo and BEAM 500K/1M/10M while
+  tying it on LongMemEval S. MiniLM stays the default: Qwen3 is a 2.4 GB
+  download and needs a GPU to index. Switch a palace with
+  `palace embeddings migrate qwen3-0.6b`, or ask your agent to.
+- **GPU embedding on Windows (`PALACE_EMBED_GPU=<adapter>`).** Decoder
+  models run through DirectML with the input shape locked to one text of 512
+  tokens, which keeps queries near 30 ms instead of ~170 ms. If the GPU
+  cannot be used, Palace logs a warning and embeds on CPU.
+- **Decoder embedders and BPE tokenizers.** The embedder reads byte-level
+  BPE `tokenizer.json` files (checked against Hugging Face `tokenizers` on
+  40,012 texts), feeds decoder exports their position ids and empty KV
+  cache, and pools the last token.
+
+### Security
+
+- **`serde_json` 1.0.157 ([RUSTSEC-2026-0649], [RUSTSEC-2026-0650]).**
+  `serde_json` 1.0.154 skips JSON validation when deserializing a `RawValue`
+  from a map, and parsing a `Value` from untrusted input can overflow the
+  stack.
+- **`serde` 1.0.230.** `serde`, `serde_core` and `serde_derive` 1.0.229 were
+  yanked from crates.io, which failed `cargo audit --deny warnings`.
+
+[RUSTSEC-2026-0649]: https://rustsec.org/advisories/RUSTSEC-2026-0649
+[RUSTSEC-2026-0650]: https://rustsec.org/advisories/RUSTSEC-2026-0650
+
+### Changed
+
+- **`rusqlite` 0.44.** The bundled SQLite moves to 3.55.0. If you use
+  `palace-rs` as a library and also depend on `rusqlite`, move to 0.44 as
+  well: the public API takes `rusqlite::Connection`.
+
+### Fixed
+
+- **Minimum Rust version is stated correctly.** Building from source needs Rust
+  1.91, which `notify` 9 requires. `Cargo.toml`, the README and the install
+  script said 1.82.
+- **Install script messages on unsupported platforms.** On Linux ARM64,
+  `scripts/install.sh` now gives the command that works without a checkout,
+  `cargo install palace-rs --locked`, instead of `cargo install --path .`. On
+  macOS Intel it says the platform is not supported instead of suggesting a
+  source build, which fails there too. Neither message mentions "v1" any more.
+
+## [0.20.16] - 2026-12-06
+
+### Changed
+
+- **Search is faster.** Candidate drawers are now read in batches of 500
+  instead of one query per drawer, and BM25 no longer joins the drawers table
+  when no wing or room filter is set. Results are unchanged (205 probes on a
+  16.5k-drawer palace, same top 10 and scores); mean search time drops from
+  274 to 227 ms and p95 from 497 to 407 ms.
+
+### Fixed
+
+- **`palace install` keeps a wrapper you put around palace.** If your MCP
+  config starts palace through another program, for example a launcher that
+  hides the console window Cursor opens for MCP servers on Windows, install
+  and upgrades now keep that entry and only update the palace path inside its
+  args. Before, every upgrade replaced the entry with a plain `palace mcp`
+  and the console window came back. `palace doctor` checks the wrapped path.
+
+## [0.20.15] - 2026-12-04
+
+### Changed
+
+- **The slow-search hint needs 3 slow searches within 7 days.** One search
+  over the threshold no longer brings it up, so a one-off spike (a virus scan,
+  a disk waking up, a mine running alongside) doesn't ask for a report. Each
+  slow measurement is still kept, and the hint still shows at most once a week.
+  The hint now says how many searches were slow.
+
+## [0.20.14] - 2026-12-04
+
+### Added
+
+- **Slow searches can be reported.** When a search takes over 1 second
+  (timed after the embedding model is loaded, so a cold start doesn't count),
+  `palace_search` adds a `slow_search` hint for the agent and `palace search`
+  prints one line to stderr, at most once a week. `palace report slow-search`
+  prints a draft GitHub issue; `--submit` opens it pre-filled and you post it
+  yourself. Palace sends nothing. The report holds the version, OS, embedding
+  model, drawer, wing and room counts, database size and per-phase timings,
+  never queries, memory text, wing or room names, or paths. Drafting a report
+  quiets the hint until the next version. `PALACE_SLOW_SEARCH_DISABLED=1` (or
+  `PALACE_FEEDBACK_DISABLED=1`) turns it off; `PALACE_SLOW_SEARCH_MS` moves the
+  threshold.
+
+### Fixed
+
+- **Yanked dependency.** `pin-project-lite` moves from the yanked 0.2.17 to
+  0.2.19, so `cargo audit --deny warnings` passes again.
+
+## [0.20.13] - 2026-11-29
+
+### Added
+
+- **Wider benchmark results in `docs/benchmarks.md`.** Besides LongMemEval
+  `recall_any`, the page now reports `recall_all` (every gold session in the
+  top K) for LongMemEval S and M, recall over the drawers a search actually
+  returns, and evidence-turn recall: the share of the turns that hold an
+  answer found in the first 5 or 10 drawers or within a token budget. New
+  sections cover LoCoMo (1,536 questions) and BEAM at 100K, 500K and 1M
+  tokens, with results per question type and per memory ability. All figures
+  are retrieval only, with no LLM, from runs of the current ranking.
+
 ### Changed
 
 - **Claude Code plugin starts palace through a shipped node launcher.** The
@@ -27,6 +159,12 @@ This Rust implementation uses its own `0.x` version track.
   unchanged. Mined files and filed memories spread as before, so one file
   still can't fill the results. `RankOptions` has a new `spread` field
   (`Spread::Redundancy` by default; `Spread::Source` is the old rule).
+- **No more ranking phrases taken from the coding-agent eval.** The ranker
+  boosted a handful of phrases copied from that eval's own questions
+  ("explain themselves", "proof priority", "release theme", "adding cli" and
+  others). They bought one of its 51 questions with embeddings and three
+  keyword-only, and nothing anywhere else. Its published scores are now
+  untuned: 0.882 / 1.000 with the default model, 0.804 / 0.961 keyword-only.
 
 ### Fixed
 

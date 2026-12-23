@@ -1,13 +1,13 @@
 [package]
 name = "palace-rs"
-version = "0.20.12"
+version = "0.20.18"
 edition = "2021"
 description = "Local memory palace for AI assistants, Rust edition"
 license = "MIT"
 repository = "https://github.com/AncientiCe/palace-rs"
 homepage = "https://palacememory.com"
 readme = "README.md"
-rust-version = "1.82"
+rust-version = "1.91"
 keywords = ["memory", "ai", "mcp", "llm", "embeddings"]
 categories = ["database", "text-processing"]
 include = [
@@ -53,7 +53,7 @@ toml_edit = "0.25"
 # Database — bundled SQLite, no system dep
 # `hooks` unlocks Connection::commit_hook, used in tests to assert that mining
 # batches writes into a small number of transactions instead of one per row.
-rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 
 # Embeddings — ONNX Runtime, all-MiniLM-L6-v2, lazy init
 ort = { version = "=2.0.0-rc.11", default-features = false, features = ["ndarray", "std", "download-binaries", "tls-native"] }
@@ -86,10 +86,15 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"], optional = true }
 
 rayon = "1"
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 
 # HTTP client for remote MCP proxy mode (native-tls to match ort/hf-hub TLS stack)
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
+
+# DirectML runs decoder embedders (Qwen3) on any Windows GPU; opt in with
+# PALACE_EMBED_GPU.
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.11", default-features = false, features = ["directml"] }
 
 [dev-dependencies]
 tempfile = "3"

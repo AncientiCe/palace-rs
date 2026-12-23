@@ -226,8 +226,18 @@ fn write(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Read one key from the local `meta` table.
+pub(crate) fn meta_read(conn: &Connection, key: &str) -> Result<Option<String>> {
+    read(conn, key)
+}
+
+/// Write one key to the local `meta` table.
+pub(crate) fn meta_write(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    write(conn, key, value)
+}
+
 /// Percent-encode a query value, keeping only RFC 3986 unreserved characters.
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len() * 3);
     for byte in value.bytes() {
         match byte {

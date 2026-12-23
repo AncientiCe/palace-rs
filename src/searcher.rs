@@ -6,9 +6,11 @@
 use crate::embedder::embed_query;
 use crate::query_intent::classify;
 use crate::ranker::{hybrid_search, HybridResult};
+pub use crate::slow_search::SearchTiming;
 use crate::store::{preference_search_filtered, source_context, DrawerFilter, SearchResult};
 use anyhow::Result;
 use rusqlite::Connection;
+use std::time::Instant;
 
 /// Print search results to stdout in the same format as the Python version.
 pub fn search_and_print(
@@ -18,7 +20,14 @@ pub fn search_and_print(
     room: Option<&str>,
     n_results: usize,
     rerank: bool,
-) -> Result<()> {
+) -> Result<SearchTiming> {
+    crate::embedder::load_model(crate::embedder::active_model())?;
+    let started = Instant::now();
+    let mut timing = SearchTiming {
+        limit: n_results,
+        filtered: wing.is_some() || room.is_some(),
+        ..SearchTiming::default()
+    };
     let rewritten = crate::query_rewriter::rewrite(query);
     let sanitized_query = crate::query_sanitizer::sanitize_query(&rewritten);
     let effective_query = if sanitized_query.is_empty() {
@@ -27,15 +36,23 @@ pub fn search_and_print(
         &sanitized_query
     };
     let intent = classify(effective_query);
+    let phase = Instant::now();
     let embedding = embed_query(effective_query)?;
+    timing.embed = phase.elapsed();
     let filter = DrawerFilter {
         wing: wing.map(String::from),
         room: room.map(String::from),
     };
+    let phase = Instant::now();
     let mut results = hybrid_search(conn, effective_query, Some(&embedding), &filter, n_results)?;
+    timing.retrieve = phase.elapsed();
     if crate::reranker::should_rerank(rerank) {
+        let phase = Instant::now();
         crate::reranker::rerank(effective_query, &mut results);
+        timing.rerank = phase.elapsed();
+        timing.reranked = true;
     }
+    timing.total = started.elapsed();
 
     println!("\n{}", "=".repeat(60));
     println!("  Results for: \"{query}\"");
@@ -50,7 +67,7 @@ pub fn search_and_print(
 
     if results.is_empty() {
         println!("  No results found for: \"{query}\"");
-        return Ok(());
+        return Ok(timing);
     }
 
     for (i, result) in results.iter().enumerate() {
@@ -74,7 +91,7 @@ pub fn search_and_print(
         println!("  {}", "-".repeat(56));
     }
     println!();
-    Ok(())
+    Ok(timing)
 }
 
 /// Programmatic search returning structured results (used by MCP).
@@ -131,6 +148,28 @@ pub fn search_memories_with(
     n_results: usize,
     options: SearchOptions,
 ) -> serde_json::Value {
+    search_memories_timed(conn, query, wing, room, n_results, options).0
+}
+
+/// [`search_memories_with`], plus how long the search took by phase. Timing
+/// starts once the embedding model is loaded, so a cold start is not counted.
+pub fn search_memories_timed(
+    conn: &Connection,
+    query: &str,
+    wing: Option<&str>,
+    room: Option<&str>,
+    n_results: usize,
+    options: SearchOptions,
+) -> (serde_json::Value, SearchTiming) {
+    // A load failure surfaces from embed_query below with its own message.
+    let _ = crate::embedder::load_model(crate::embedder::active_model());
+    let started = Instant::now();
+    let mut timing = SearchTiming {
+        limit: n_results,
+        filtered: wing.is_some() || room.is_some(),
+        ..SearchTiming::default()
+    };
+
     let rewritten = crate::query_rewriter::rewrite(query);
     let sanitized_query = crate::query_sanitizer::sanitize_query(&rewritten);
     let effective_query = if sanitized_query.is_empty() {
@@ -139,37 +178,50 @@ pub fn search_memories_with(
         &sanitized_query
     };
     let intent = classify(effective_query);
+    let phase = Instant::now();
     let embedding = match embed_query(effective_query) {
         Ok(e) => e,
         Err(e) => {
-            return serde_json::json!({
-                "error": format!("Embedding error: {e}"),
-                "hint": "Run: palace mine <dir>"
-            })
+            return (
+                serde_json::json!({
+                    "error": format!("Embedding error: {e}"),
+                    "hint": "Run: palace mine <dir>"
+                }),
+                timing,
+            )
         }
     };
+    timing.embed = phase.elapsed();
 
     let filter = DrawerFilter {
         wing: wing.map(String::from),
         room: room.map(String::from),
     };
 
+    let phase = Instant::now();
     let mut results =
         match hybrid_search(conn, effective_query, Some(&embedding), &filter, n_results) {
             Ok(r) => r,
             Err(e) => {
-                return serde_json::json!({
-                    "error": format!("Search error: {e}"),
-                })
+                return (
+                    serde_json::json!({
+                        "error": format!("Search error: {e}"),
+                    }),
+                    timing,
+                )
             }
         };
 
     // Merge dedicated preference recall pass — surfaces preference drawers even
     // when BM25 has no keyword overlap (the known R@1 weakness).
     merge_preference_results(conn, &embedding, &filter, &mut results, n_results);
+    timing.retrieve = phase.elapsed();
     let rerank_enabled = crate::reranker::should_rerank(options.rerank);
     if rerank_enabled {
+        let phase = Instant::now();
         crate::reranker::rerank(effective_query, &mut results);
+        timing.rerank = phase.elapsed();
+        timing.reranked = true;
     }
     let query_id = query_id(
         effective_query,
@@ -214,7 +266,7 @@ pub fn search_memories_with(
         })
         .collect();
 
-    serde_json::json!({
+    let response = serde_json::json!({
         "query": query,
         "query_id": query_id,
         "sanitized_query": effective_query,
@@ -225,7 +277,9 @@ pub fn search_memories_with(
             "room": room,
         },
         "results": hits,
-    })
+    });
+    timing.total = started.elapsed();
+    (response, timing)
 }
 
 /// The chunks right before and after a hit in its source, as `id`,

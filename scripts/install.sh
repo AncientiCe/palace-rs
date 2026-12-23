@@ -24,11 +24,11 @@ detect_target() {
     *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
   esac
   if [ "$os_part" = "unknown-linux-gnu" ] && [ "$arch_part" = "aarch64" ]; then
-    echo "Linux ARM64 release binaries are not shipped in v1; build from source with cargo install --path . for now." >&2
+    echo "There is no Linux ARM64 release binary yet. Build from source instead (needs Rust 1.91+): cargo install palace-rs --locked" >&2
     exit 1
   fi
   if [ "$os_part" = "apple-darwin" ] && [ "$arch_part" = "x86_64" ]; then
-    echo "macOS Intel release binaries are not shipped in v1 because ONNX Runtime is not available for this target; build from source for now." >&2
+    echo "macOS Intel is not supported: ONNX Runtime, which Palace needs, has no build for this platform." >&2
     exit 1
   fi
   printf '%s-%s' "$arch_part" "$os_part"
