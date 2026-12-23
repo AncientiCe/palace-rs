@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.19] - 2026-12-24
+
 ### Added
 
 - **Import from claude-mem.** `palace migrate --claude-mem` reads claude-mem's
