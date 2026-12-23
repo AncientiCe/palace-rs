@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.20] - 2026-12-24
+
 ### Fixed
 
 - **No more crash when a pipe closes early.** `palace status | head`, and any
