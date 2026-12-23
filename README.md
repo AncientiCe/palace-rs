@@ -597,6 +597,7 @@ Run `palace <command> --help` for every flag.
 | `palace upgrade-embeddings` | Re-embed everything with the active model (`--refresh-preferences` for preference spans) |
 | `palace embeddings …` | List, estimate, migrate to, verify, cut over to, or roll back [embedding models](#embedding-models) |
 | `palace migrate [path]` | Import Python MemPalace (default `~/.mempalace`) or another palace database ([migrating](docs/migrating.md)) |
+| `palace migrate --claude-mem [--dry-run]` | Import claude-mem's observations and session summaries, or preview it ([migrating](docs/migrating.md#from-claude-mem)) |
 | `palace compress` | Compress drawers to the AAAK dialect |
 
 **Servers**
@@ -1138,9 +1139,15 @@ it. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and
 
 ## 🚚 Coming from another memory tool
 
-Python MemPalace imports in one command, `palace migrate`: drawers, diaries,
-the knowledge graph and tunnels. For other tools, mine the originals. See
-[docs/migrating.md](docs/migrating.md).
+**claude-mem:** `palace migrate --claude-mem` imports its observations and
+session summaries with their dates and projects. Add `--dry-run` to see what it
+would add first. They are filed as AI-written summaries, apart from your
+verbatim memories.
+
+**Python MemPalace:** `palace migrate` imports drawers, diaries, the knowledge
+graph and tunnels.
+
+For other tools, mine the originals. See [docs/migrating.md](docs/migrating.md).
 
 ---
 

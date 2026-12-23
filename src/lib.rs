@@ -62,6 +62,7 @@
 pub mod backend;
 pub mod backends;
 pub mod bpe_tokenizer;
+pub mod claude_mem_import;
 pub mod clock;
 pub mod closet;
 pub mod config;

@@ -8,6 +8,13 @@ This Rust implementation uses its own `0.x` version track.
 
 ### Added
 
+- **Import from claude-mem.** `palace migrate --claude-mem` reads claude-mem's
+  SQLite database (read-only) and files its observations and session summaries
+  with their original dates, in the wing of the project they belong to.
+  `--dry-run` shows what would be added without writing. Running it again adds
+  only new entries. Imported entries are marked as AI-written summaries (room
+  `claude_mem_summaries`) and never count as preferences you stated. See
+  [docs/migrating.md](docs/migrating.md#from-claude-mem).
 - **The Claude Code plugin folder has its own README and license.** The README
   explains what each hook does and what stays on your computer, and
   `plugin.json` links to the documentation, support and privacy sections.

@@ -2,6 +2,7 @@
 
 How to bring what another memory tool knows into Palace.
 
+- [From claude-mem](#from-claude-mem): observations and session summaries, one command
 - [From Python MemPalace](#from-python-mempalace): a full import, one command
 - [From another palace database](#from-another-palace-database)
 - [From any other memory tool](#from-any-other-memory-tool): mine the originals
@@ -9,6 +10,57 @@ How to bring what another memory tool knows into Palace.
 Whichever path you take, finish by removing the old tool's MCP server and
 hooks from your agent so the two don't compete. `palace install` sets up
 Palace's own.
+
+---
+
+## From claude-mem
+
+`palace migrate --claude-mem` reads claude-mem's SQLite database directly.
+claude-mem does not need to be running, and its database is opened read-only.
+
+```bash
+palace migrate --claude-mem --dry-run   # show what would be added, write nothing
+palace migrate --claude-mem             # reads $CLAUDE_MEM_DATA_DIR, or ~/.claude-mem
+palace migrate /path/to/claude-mem.db   # another directory, or a backup file
+```
+
+### What comes across
+
+| claude-mem | Palace |
+|---|---|
+| Observations: type, title, subtitle, narrative, facts, modified files | One drawer each, in the project's wing, room `claude_mem_summaries` |
+| Session summaries: request, investigated, learned, completed, next steps, notes | One drawer each, in the same room |
+| Dates | The original date, as `filed_at` |
+| Concepts, files read, session, model, branch, commit | The drawer's metadata |
+
+The project name becomes the wing name, so `My-App` files under `my_app`, the
+wing `palace mine` uses for that folder. A worktree that claude-mem merged into
+its parent project files under the parent.
+
+The import is safe to re-run: entries already in the palace are skipped, so you
+can run it again to pick up newer ones.
+
+### These are summaries
+
+claude-mem's model wrote this text; it is not what you or the agent said.
+Palace keeps the two apart:
+
+- the room and the `claude-mem/ai-summary/` source show it in search results;
+- `palace_preference_search` leaves these entries out, because "the user
+  prefers…" in a summary is a paraphrase;
+- they get importance 2, below the default of 3.
+
+For the original words, mine your transcripts as well:
+
+```bash
+palace mine-convos ~/.claude/projects
+```
+
+### What does not
+
+- **User prompts.** The command counts them and leaves them out. Your
+  transcripts hold them together with the replies.
+- **Vectors.** Every entry is embedded again with Palace's active model.
 
 ---
 
@@ -65,7 +117,7 @@ Drawers whose ID is already present are skipped.
 
 ## From any other memory tool
 
-Palace does not import other tools' stores. Many keep summaries, extracted
+Palace imports only the stores above. Many tools keep summaries, extracted
 "facts", or compressed text rather than what was actually said, and Palace
 keeps text verbatim. Mine the originals instead, and every drawer cites the
 file it came from:

@@ -198,13 +198,20 @@ enum Commands {
         #[arg(long)]
         wing: Option<String>,
     },
-    /// Migrate data from Python MemPalace or another palace database
+    /// Migrate data from claude-mem, Python MemPalace or another palace database
     ///
-    /// Reads a Python MemPalace install (drawers, diaries, knowledge graph,
-    /// tunnels) or a palace.db file. Safe to re-run: nothing is copied twice.
+    /// Reads a claude-mem database (observations and session summaries), a
+    /// Python MemPalace install (drawers, diaries, knowledge graph, tunnels)
+    /// or a palace.db file. Safe to re-run: nothing is copied twice.
     Migrate {
-        /// Python MemPalace directory or palace.db path [default: ~/.mempalace]
+        /// claude-mem or Python MemPalace directory, or a database file [default: ~/.mempalace]
         source: Option<PathBuf>,
+        /// Import from claude-mem's own directory ($CLAUDE_MEM_DATA_DIR, or ~/.claude-mem)
+        #[arg(long, conflicts_with = "source")]
+        claude_mem: bool,
+        /// Show what a claude-mem import would add without writing anything
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Register the MCP server with local AI clients
     Install {
@@ -843,18 +850,45 @@ pub fn run() -> Result<()> {
             println!("  Swept {filed} message drawers.");
         }
 
-        Commands::Migrate { source } => {
-            let source = match source {
-                Some(path) => path,
-                None => directories::UserDirs::new()
-                    .map(|u| u.home_dir().join(".mempalace"))
+        Commands::Migrate {
+            source,
+            claude_mem,
+            dry_run,
+        } => {
+            let home = || {
+                directories::UserDirs::new()
+                    .map(|dirs| dirs.home_dir().to_path_buf())
                     .ok_or_else(|| {
                         anyhow::anyhow!("could not find the home directory; pass a source path")
-                    })?,
+                    })
+            };
+            let source = match source {
+                Some(path) => path,
+                None if claude_mem => match std::env::var_os("CLAUDE_MEM_DATA_DIR") {
+                    Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+                    _ => home()?.join(".claude-mem"),
+                },
+                None => home()?.join(".mempalace"),
             };
             let db_path = config.palace_db_path();
-            let mut conn = crate::db::open(&db_path)?;
-            run_migrate(&source, &mut conn)?;
+            if let Some(database) = crate::claude_mem_import::find_database(&source) {
+                run_claude_mem_import(&database, &db_path, dry_run)?;
+            } else if claude_mem {
+                anyhow::bail!(
+                    "no claude-mem database found at {}; if claude-mem keeps its data \
+                     elsewhere, pass that directory: palace migrate <dir>",
+                    source.display()
+                );
+            } else if dry_run {
+                anyhow::bail!(
+                    "--dry-run previews claude-mem imports only, and {} is not a claude-mem \
+                     database",
+                    source.display()
+                );
+            } else {
+                let mut conn = crate::db::open(&db_path)?;
+                run_migrate(&source, &mut conn)?;
+            }
         }
 
         Commands::Install {
@@ -1499,6 +1533,68 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     command.spawn().map(|_| ())
 }
 
+/// Import a claude-mem database, or with `dry_run` report what that would add.
+fn run_claude_mem_import(
+    database: &std::path::Path,
+    db_path: &std::path::Path,
+    dry_run: bool,
+) -> Result<()> {
+    println!("  Reading claude-mem data: {}", database.display());
+    let source = crate::claude_mem_import::read(database)?;
+    let report = if dry_run {
+        // A preview must not create a palace that isn't there yet.
+        let conn = if db_path.is_file() {
+            crate::db::open(db_path)?
+        } else {
+            crate::db::open_in_memory()?
+        };
+        crate::claude_mem_import::preview(&source, &conn)?
+    } else {
+        println!("  Embedding entries with the active model; a long history takes a while.");
+        let conn = crate::db::open(db_path)?;
+        crate::claude_mem_import::import(&source, &conn)?
+    };
+
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    println!(
+        "  {} {} and {}.",
+        if dry_run { "Would import" } else { "Imported" },
+        count(report.observations, "observation", "observations"),
+        count(
+            report.session_summaries,
+            "session summary",
+            "session summaries"
+        ),
+    );
+    for (wing, entries) in &report.wings {
+        println!("    {wing:<24} {entries}");
+    }
+    if report.already_present > 0 {
+        println!("  Already in the palace: {}.", report.already_present);
+    }
+    if report.empty > 0 {
+        println!("  Skipped, no text: {}.", report.empty);
+    }
+    if report.prompts_left_out > 0 {
+        println!(
+            "  Left out: {}. Your Claude Code transcripts hold them with the replies; \
+             `palace mine-convos` reads those.",
+            count(
+                report.prompts_left_out,
+                "stored user prompt",
+                "stored user prompts"
+            )
+        );
+    }
+    println!(
+        "  These are summaries claude-mem's model wrote, not your own words. They are filed in \
+         the room {}.",
+        crate::claude_mem_import::ROOM
+    );
+    Ok(())
+}
+
 /// Import from a Python MemPalace install, or copy drawers from a palace.db.
 fn run_migrate(source: &std::path::Path, conn: &mut rusqlite::Connection) -> Result<()> {
     use crate::mempalace_import::{DrawerStore, MempalaceLayout};
@@ -1543,7 +1639,7 @@ fn run_migrate(source: &std::path::Path, conn: &mut rusqlite::Connection) -> Res
     };
     let Some(palace_db) = candidates.into_iter().find(|path| path.is_file()) else {
         anyhow::bail!(
-            "no Python MemPalace data or palace.db found at {}",
+            "no claude-mem data, Python MemPalace data or palace.db found at {}",
             source.display()
         );
     };

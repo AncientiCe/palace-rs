@@ -82,12 +82,18 @@ pub enum PreferenceSource {
     Conversation,
     /// Filed by an agent or a person (remember, add_drawer, diary, import).
     Filed,
+    /// Written by another tool's model. Never tagged: "the user prefers" there
+    /// is a paraphrase, not something the user said.
+    AiSummary,
 }
 
 impl PreferenceSource {
     /// Infer the source from a drawer's `source_file`: mined drawers carry an
     /// absolute filesystem path, filed ones an empty or synthetic one.
     pub fn infer(source_file: &str) -> Self {
+        if source_file.starts_with(crate::claude_mem_import::SOURCE_PREFIX) {
+            return Self::AiSummary;
+        }
         let path = std::path::Path::new(source_file);
         let absolute = path.is_absolute() || source_file.starts_with('/');
         if !absolute {
@@ -131,7 +137,7 @@ fn has_directive_pattern(lowercased_text: &str) -> bool {
 /// preference, whatever its wording, and its whole text is the span.
 pub fn drawer_preference_span(text: &str, room: &str, source: PreferenceSource) -> Option<String> {
     match source {
-        PreferenceSource::Code => None,
+        PreferenceSource::Code | PreferenceSource::AiSummary => None,
         PreferenceSource::Conversation => preference_span(text),
         PreferenceSource::Filed => {
             let trimmed = text.trim();
