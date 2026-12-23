@@ -59,6 +59,10 @@
 
 #![recursion_limit = "256"]
 
+// First, so its `print!` and `println!` are in scope for every module below.
+#[macro_use]
+mod output;
+
 pub mod backend;
 pub mod backends;
 pub mod bpe_tokenizer;

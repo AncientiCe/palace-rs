@@ -6,6 +6,13 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Fixed
+
+- **No more crash when a pipe closes early.** `palace status | head`, and any
+  other command whose reader stops before the end, panicked with "failed
+  printing to stdout". The rest of the output is now dropped and the command
+  finishes its work.
+
 ## [0.20.19] - 2026-12-24
 
 ### Added
