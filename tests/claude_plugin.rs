@@ -140,6 +140,24 @@ fn plugin_and_marketplace_names_agree() {
     );
 }
 
+/// Anthropic's plugin directory reads only the plugin folder, so the README,
+/// the license and the listing links have to live there.
+#[test]
+fn plugin_folder_carries_its_directory_listing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = |rel: &str| fs::read_to_string(root.join(rel)).unwrap();
+
+    assert_eq!(text("plugin/LICENSE"), text("LICENSE"));
+    // The privacy link points at this heading.
+    assert!(text("plugin/README.md").contains("\n## Privacy"));
+
+    let plugin = repo_file("plugin/.claude-plugin/plugin.json");
+    for field in ["documentationUrl", "supportUrl", "privacyPolicyUrl"] {
+        let url = plugin[field].as_str().unwrap_or_default();
+        assert!(url.starts_with("https://"), "{field}: {url:?}");
+    }
+}
+
 #[test]
 fn plugin_enabled_reads_enabled_plugins() {
     let temp = TempDir::new().unwrap();

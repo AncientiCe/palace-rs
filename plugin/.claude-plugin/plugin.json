@@ -10,6 +10,12 @@
   "homepage": "https://palacememory.com",
   "repository": "https://github.com/AncientiCe/palace-rs",
   "license": "MIT",
+  "documentationUrl": "https://github.com/AncientiCe/palace-rs#readme",
+  "supportUrl": "https://github.com/AncientiCe/palace-rs/issues",
+  "privacyPolicyUrl": "https://github.com/AncientiCe/palace-rs/blob/main/plugin/README.md#privacy",
+  "network": {
+    "hosts": ["huggingface.co", "*.huggingface.co", "*.hf.co"]
+  },
   "keywords": [
     "memory",
     "mcp",

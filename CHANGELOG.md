@@ -6,6 +6,12 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Added
+
+- **The Claude Code plugin folder has its own README and license.** The README
+  explains what each hook does and what stays on your computer, and
+  `plugin.json` links to the documentation, support and privacy sections.
+
 ## [0.20.18] - 2026-12-22
 
 ### Added
