@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.21] - 2026-12-28
+
 ### Fixed
 
 - **Deleted memories can no longer be read from the palace file.**
