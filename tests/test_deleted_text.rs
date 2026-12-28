@@ -208,6 +208,10 @@ fn no_word_of_a_deleted_memory_survives_in_a_large_palace() {
     assert_eq!(forgotten["success"], true, "{forgotten}");
     deleted.extend(words);
 
+    // SQLCipher still has SQLite 3.54, where only a rewrite clears old copies.
+    #[cfg(feature = "encryption")]
+    db::purge_deleted_text(&conn).unwrap();
+
     let on_disk: HashSet<String> = secrets_on_disk(tmp.path()).into_iter().collect();
     deleted.retain(|word| on_disk.contains(word));
     assert!(deleted.is_empty(), "still readable: {deleted:?}");

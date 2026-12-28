@@ -6,6 +6,16 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Added
+
+- **Encrypted palaces for apps that embed the crate.** The new optional
+  `encryption` feature keeps the whole palace file encrypted with a key your
+  app supplies: `PalaceBuilder::encryption_key`, or `encryption::open`.
+  `encryption::copy_palace` turns encryption on or off for an existing palace,
+  or changes its key, by writing a new file. The `palace` command and MCP
+  server are unchanged and do not open encrypted palaces. See "Using Palace as
+  a library" in the README.
+
 ## [0.20.21] - 2026-12-28
 
 ### Fixed

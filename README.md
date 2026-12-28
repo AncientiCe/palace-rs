@@ -1122,6 +1122,43 @@ example, see [`examples/basic_usage.rs`](examples/basic_usage.rs)
 (`cargo run --example basic_usage`). `palace::palace::Palace::search_with_provenance` returns
 the same score details as the MCP tools.
 
+### Encryption at rest
+
+Off by default, and only in the crate: the `palace` command and MCP server do
+not open encrypted palaces. Turn on the `encryption` feature and pass a 256-bit
+key from your own key store:
+
+```toml
+palace-rs = { version = "0.20", default-features = false, features = ["encryption"] }
+```
+
+```toml
+# .cargo/config.toml of your app, required by the feature
+[env]
+LIBSQLITE3_FLAGS = "-DSQLCIPHER_CRYPTO_CUSTOM=aws_lc_sqlcipher_setup"
+```
+
+```rust
+use palace::{encryption::EncryptionKey, palace::PalaceBuilder};
+
+let palace = PalaceBuilder::new()
+    .encryption_key(EncryptionKey::from_bytes(key))
+    .build()?;
+```
+
+SQLCipher encrypts the whole file and its log with AES-256: text, embeddings,
+keyword index and knowledge graph. A wrong key or a changed page is refused,
+and Palace never falls back to an unencrypted file. `encryption::copy_palace`
+turns encryption on or off for an existing palace, or changes its key.
+
+It protects a stolen, copied or backed-up file. It does not limit what your app
+shows to an AI agent, and code that can read the key can read the palace, so
+keep the key out of environment variables and files. `config.json`,
+`identity.txt` and exports are not encrypted. With this feature, a few words of
+a deleted memory can stay in the file, readable only with the key if the palace
+is encrypted; `db::purge_deleted_text` rewrites the file without them. A lost
+key means lost memories.
+
 ---
 
 ## 🧪 Development

@@ -33,6 +33,9 @@ path = "src/lib.rs"
 [features]
 default = ["cli"]
 cli = ["dep:clap", "dep:tracing-subscriber"]
+# Encrypted palace files for apps that embed the crate. The `palace` binary is
+# built without it. Needs LIBSQLITE3_FLAGS, see src/encryption.rs.
+encryption = ["dep:aws-lc-sqlcipher", "dep:zeroize", "rusqlite/bundled-sqlcipher"]
 
 [dependencies]
 # CLI (optional — only needed for the binary)
@@ -48,6 +51,11 @@ toml_edit = "0.25"
 # `hooks` unlocks Connection::commit_hook, used in tests to assert that mining
 # batches writes into a small number of transactions instead of one per row.
 rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
+
+# Encryption (optional): AES from AWS-LC for the SQLCipher rusqlite bundles.
+# Pinned: it is young, and its source was reviewed at this version.
+aws-lc-sqlcipher = { version = "=0.1.3", features = ["prebuilt-nasm"], optional = true }
+zeroize = { version = "1", optional = true }
 
 # Embeddings — ONNX Runtime, all-MiniLM-L6-v2, lazy init
 ort = { version = "=2.0.0-rc.11", default-features = false, features = ["ndarray", "std", "download-binaries", "tls-native"] }

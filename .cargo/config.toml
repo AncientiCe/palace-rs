@@ -1,0 +1,4 @@
+# Makes SQLCipher use the AWS-LC provider in the `encryption` feature instead of
+# looking for OpenSSL. Plain SQLite, which the `palace` binary uses, ignores it.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLCIPHER_CRYPTO_CUSTOM=aws_lc_sqlcipher_setup"

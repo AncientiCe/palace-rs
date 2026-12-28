@@ -77,6 +77,8 @@ pub mod embedder;
 pub mod embedding_eval;
 pub mod embedding_migration;
 pub mod embedding_models;
+#[cfg(feature = "encryption")]
+pub mod encryption;
 pub mod entity_detector;
 pub mod export;
 pub mod feedback;

@@ -15,6 +15,14 @@ use std::time::Duration;
 /// miners), so the connection waits for another writer instead of failing,
 /// and opening an up-to-date palace takes no write lock at all.
 pub fn open(db_path: &Path) -> Result<Connection> {
+    open_unlocked_by(db_path, |_| Ok(()))
+}
+
+/// [`open`], calling `unlock` on the connection before anything reads the file.
+pub(crate) fn open_unlocked_by(
+    db_path: &Path,
+    unlock: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Connection> {
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating palace directory {}", parent.display()))?;
@@ -26,12 +34,19 @@ pub fn open(db_path: &Path) -> Result<Connection> {
         db_path,
         Duration::from_millis(busy_timeout_ms),
         config.embedding_model().as_deref(),
+        unlock,
     )
     .map_err(|err| {
         if is_busy(&err) {
             err.context(format!(
                 "palace database {} is locked by another palace process (waited \
                  {busy_timeout_ms} ms); retry when it finishes, or raise PALACE_BUSY_TIMEOUT_MS",
+                db_path.display()
+            ))
+        } else if has_code(&err, rusqlite::ErrorCode::NotADatabase) {
+            err.context(format!(
+                "cannot read {}: it needs its encryption key, the key is wrong, or the file is \
+                 damaged",
                 db_path.display()
             ))
         } else {
@@ -44,6 +59,7 @@ fn open_configured(
     db_path: &Path,
     busy_timeout: Duration,
     wanted_model: Option<&str>,
+    unlock: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         db_path,
@@ -54,6 +70,7 @@ fn open_configured(
     // Before any other statement, so the PRAGMAs and migrations wait too.
     conn.busy_timeout(busy_timeout)
         .context("setting busy timeout")?;
+    unlock(&conn)?;
     // secure_delete overwrites deleted text with zeros; without it SQLite only
     // marks the space as free and the text stays readable in the file.
     conn.execute_batch(
@@ -124,11 +141,15 @@ fn is_purged(conn: &Connection) -> Result<bool> {
 
 /// Whether SQLite gave up waiting for another connection's lock.
 fn is_busy(err: &anyhow::Error) -> bool {
+    has_code(err, rusqlite::ErrorCode::DatabaseBusy)
+}
+
+fn has_code(err: &anyhow::Error, code: rusqlite::ErrorCode) -> bool {
     err.chain().any(|cause| {
         cause
             .downcast_ref::<rusqlite::Error>()
             .and_then(rusqlite::Error::sqlite_error_code)
-            == Some(rusqlite::ErrorCode::DatabaseBusy)
+            == Some(code)
     })
 }
 

@@ -57,6 +57,8 @@ pub struct Palace {
 pub struct PalaceBuilder {
     config: PalaceConfig,
     ingest_label: String,
+    #[cfg(feature = "encryption")]
+    encryption_key: Option<crate::encryption::EncryptionKey>,
 }
 
 impl Default for PalaceBuilder {
@@ -70,6 +72,8 @@ impl PalaceBuilder {
         Self {
             config: PalaceConfig::new(),
             ingest_label: DEFAULT_INGEST_LABEL.to_string(),
+            #[cfg(feature = "encryption")]
+            encryption_key: None,
         }
     }
 
@@ -90,10 +94,32 @@ impl PalaceBuilder {
         self
     }
 
+    /// Keep the palace file encrypted with this key. A palace that is already
+    /// unencrypted is refused; see [`crate::encryption::copy_palace`].
+    #[cfg(feature = "encryption")]
+    pub fn encryption_key(mut self, key: crate::encryption::EncryptionKey) -> Self {
+        self.encryption_key = Some(key);
+        self
+    }
+
+    #[cfg(feature = "encryption")]
+    fn open_db(&self, db_path: &Path) -> Result<Connection> {
+        match &self.encryption_key {
+            Some(key) => crate::encryption::open(db_path, key),
+            None => crate::db::open(db_path),
+        }
+    }
+
+    #[cfg(not(feature = "encryption"))]
+    fn open_db(&self, db_path: &Path) -> Result<Connection> {
+        crate::db::open(db_path)
+    }
+
     /// Open (or create) a palace at the path resolved by the config.
     pub fn build(self) -> Result<Palace> {
         let db_path = self.config.palace_db_path();
-        let conn = crate::db::open(&db_path)
+        let conn = self
+            .open_db(&db_path)
             .with_context(|| format!("opening palace at {}", db_path.display()))?;
         let identity_path = self.config.identity_path();
         let stack = MemoryStack::new(&db_path, &identity_path);
