@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.22] - 2026-12-28
+
 ### Added
 
 - **Encrypted palaces for apps that embed the crate.** The new optional
