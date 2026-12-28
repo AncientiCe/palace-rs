@@ -92,6 +92,36 @@ jobs:
       - name: Run tests
         run: cargo test --all-features
 
+  # The test job covers Linux.
+  encryption:
+    name: Encryption (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-encryption-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-encryption-
+      - name: Cache embedding model
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-hf-all-minilm-l6-v2-onnx
+      - name: Run encryption tests
+        run: cargo test --no-default-features --features encryption --test test_encryption
+
   evals:
     runs-on: ubuntu-latest
     steps:
