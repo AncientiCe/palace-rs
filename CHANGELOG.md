@@ -6,6 +6,18 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Deleted memories can no longer be read from the palace file.**
+  `palace_forget`, `palace_delete_drawer`, `palace_update_drawer` and
+  `palace prune` removed text from search, but it stayed readable in
+  `palace.db` and its log. It is now overwritten. The first delete after
+  upgrading also clears what earlier releases left behind, which rewrites the
+  file once (about 1.5 seconds for a 236 MB palace). To do that without
+  deleting anything, run `palace repair --mode deleted-text`. Restart your
+  agents after upgrading, because a server from an earlier release still
+  deletes the old way. Exports and backups made earlier are not changed.
+
 ## [0.20.20] - 2026-12-24
 
 ### Fixed

@@ -54,13 +54,72 @@ fn open_configured(
     // Before any other statement, so the PRAGMAs and migrations wait too.
     conn.busy_timeout(busy_timeout)
         .context("setting busy timeout")?;
+    // secure_delete overwrites deleted text with zeros; without it SQLite only
+    // marks the space as free and the text stays readable in the file.
     conn.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; \
+         PRAGMA secure_delete=ON;",
     )?;
 
     migrate(&conn)?;
     init_embedding_model(&conn, wanted_model)?;
     Ok(conn)
+}
+
+/// Set once the database has been rewritten without old deleted text.
+const META_DELETED_TEXT_PURGED: &str = "deleted_text_purged";
+
+/// Empty the write-ahead log, which keeps earlier versions of changed pages,
+/// deleted text included, for as long as any process has the palace open.
+fn empty_log(conn: &Connection) -> Result<()> {
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .context("emptying the write-ahead log")?;
+    anyhow::ensure!(
+        busy == 0,
+        "another palace process is using the palace, so deleted text may still be in \
+         palace.db-wal; close your agents and run `palace repair --mode deleted-text`"
+    );
+    Ok(())
+}
+
+/// Finish a delete or overwrite by clearing the old text from disk. The first
+/// one in a palace also clears what releases before `secure_delete` left
+/// behind. The change itself is already saved, so a busy palace is a warning,
+/// not a failure: the next delete tries again.
+pub fn clear_deleted_text(conn: &Connection) {
+    let cleared = is_purged(conn).and_then(|purged| {
+        if purged {
+            empty_log(conn)
+        } else {
+            purge_deleted_text(conn)
+        }
+    });
+    if let Err(e) = cleared {
+        tracing::warn!(error = %e, "Palace: deleted text may still be readable in the palace files");
+    }
+}
+
+/// Rewrite the database without the text that releases before `secure_delete`
+/// left in its unused space.
+pub fn purge_deleted_text(conn: &Connection) -> Result<()> {
+    conn.execute_batch("VACUUM")
+        .context("rewriting the palace database")?;
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')",
+        [META_DELETED_TEXT_PURGED],
+    )
+    .context("recording the rewrite")?;
+    empty_log(conn)
+}
+
+fn is_purged(conn: &Connection) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?1)",
+        [META_DELETED_TEXT_PURGED],
+        |row| row.get(0),
+    )
+    .context("reading palace metadata")
 }
 
 /// Whether SQLite gave up waiting for another connection's lock.

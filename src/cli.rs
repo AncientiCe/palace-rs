@@ -186,7 +186,9 @@ enum Commands {
     },
     /// Re-embed drawers that are missing vector embeddings
     Repair {
-        /// Repair mode: embeddings (default) or normalize-version
+        /// Repair mode: embeddings (default), deleted-text (clear text that
+        /// releases up to 0.20.20 left in the file after deleting) or
+        /// normalize-version
         #[arg(long, default_value = "embeddings")]
         mode: String,
     },
@@ -832,6 +834,9 @@ pub fn run() -> Result<()> {
             let mut conn = crate::db::open(&db_path)?;
             if mode == "normalize-version" {
                 println!("  Normalize-version repair is up to date for schema version 1.");
+            } else if mode == "deleted-text" {
+                crate::db::purge_deleted_text(&conn)?;
+                println!("  Cleared the text of deleted memories from the palace files.");
             } else {
                 let unembedded = crate::store::count_unembedded(&conn)?;
                 if unembedded == 0 {
@@ -1021,6 +1026,7 @@ pub fn run() -> Result<()> {
                     "DELETE FROM drawers WHERE datetime(filed_at) <= datetime('now', printf('-%d days', ?1))",
                     rusqlite::params![older_than_days],
                 )?;
+                crate::db::clear_deleted_text(&conn);
                 println!("  Pruned {count} drawer(s) older than {older_than_days} day(s).");
             }
         }

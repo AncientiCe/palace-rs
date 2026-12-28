@@ -2097,7 +2097,10 @@ fn tool_prune(conn: &Connection, args: &Value) -> Value {
         "DELETE FROM drawers WHERE datetime(filed_at) <= datetime('now', printf('-%d days', ?1))",
         rusqlite::params![older_than_days],
     ) {
-        Ok(pruned) => json!({"pruned": pruned, "older_than_days": older_than_days}),
+        Ok(pruned) => {
+            crate::db::clear_deleted_text(conn);
+            json!({"pruned": pruned, "older_than_days": older_than_days})
+        }
         Err(e) => json!({"error": e.to_string()}),
     }
 }

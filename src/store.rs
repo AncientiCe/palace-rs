@@ -205,11 +205,15 @@ pub fn add_drawer_with_id(
     Ok(rows > 0)
 }
 
-/// Delete a drawer by ID. Returns true if a row was deleted.
+/// Delete a drawer by ID and clear its text from disk. Returns true if a row
+/// was deleted.
 pub fn delete_drawer(conn: &Connection, id: &str) -> Result<bool> {
     let rows = conn
         .execute("DELETE FROM drawers WHERE id = ?1", params![id])
         .context("deleting drawer")?;
+    if rows > 0 {
+        crate::db::clear_deleted_text(conn);
+    }
     Ok(rows > 0)
 }
 
@@ -256,6 +260,7 @@ pub fn update_drawer_content(conn: &Connection, id: &str, content: &str) -> Resu
         .context("updating drawer content")?;
     if rows > 0 {
         index_bm25_terms(conn, id, content)?;
+        crate::db::clear_deleted_text(conn);
     }
     Ok(rows > 0)
 }

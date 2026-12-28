@@ -593,7 +593,7 @@ Run `palace <command> --help` for every flag.
 |---|---|
 | `palace export` / `palace import <file>` | Back up or restore drawers as JSON (embeddings are rebuilt on import) |
 | `palace prune --older-than-days <n>` | Delete old drawers (`--dry-run` to preview) |
-| `palace repair` | Re-embed drawers that are missing vectors |
+| `palace repair` | Re-embed drawers that are missing vectors (`--mode deleted-text` clears text that releases up to 0.20.20 left in the file after deleting) |
 | `palace upgrade-embeddings` | Re-embed everything with the active model (`--refresh-preferences` for preference spans) |
 | `palace embeddings …` | List, estimate, migrate to, verify, cut over to, or roll back [embedding models](#embedding-models) |
 | `palace migrate [path]` | Import Python MemPalace (default `~/.mempalace`) or another palace database ([migrating](docs/migrating.md)) |
@@ -999,7 +999,9 @@ convention question account for the difference.
   you read and post. Set `PALACE_SLOW_SEARCH_DISABLED=1` to turn it off.
 - **Back up** with `palace export`, or copy `palace.db`.
 - **Delete** a single memory with `palace_forget`, or everything by removing
-  `~/.palace`.
+  `~/.palace`. Deleted text is overwritten in `palace.db` and its log, not just
+  hidden from search. Copies you made earlier (exports, backups of
+  `palace.db`) still contain it.
 
 Palace stores whatever you mine. Exclude secrets with `.gitignore` before you
 mine a repository.
