@@ -7,7 +7,7 @@ use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Open (or create) the palace SQLite database with WAL mode enabled.
 ///
@@ -71,16 +71,33 @@ fn open_configured(
     conn.busy_timeout(busy_timeout)
         .context("setting busy timeout")?;
     unlock(&conn)?;
+    switch_to_wal(&conn, busy_timeout)?;
     // secure_delete overwrites deleted text with zeros; without it SQLite only
     // marks the space as free and the text stays readable in the file.
     conn.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; \
-         PRAGMA secure_delete=ON;",
+        "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;",
     )?;
 
     migrate(&conn)?;
     init_embedding_model(&conn, wanted_model)?;
     Ok(conn)
+}
+
+/// Turn on WAL mode. While another process does the same to a new file, SQLite
+/// reports it as locked at once, without using the busy timeout, so wait here.
+fn switch_to_wal(conn: &Connection, busy_timeout: Duration) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode=WAL") {
+            Err(err)
+                if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && started.elapsed() < busy_timeout =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result.context("turning on WAL mode"),
+        }
+    }
 }
 
 /// Set once the database has been rewritten without old deleted text.

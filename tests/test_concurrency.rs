@@ -5,6 +5,7 @@ use palace::convo_miner::{mine_convos, ExtractMode};
 use palace::db;
 use palace::miner::mine;
 use palace::room_detector::{save_config, Room};
+use palace::store;
 use rusqlite::Connection;
 use std::process::Command;
 use std::sync::mpsc;
@@ -39,6 +40,34 @@ fn open_succeeds_while_another_connection_holds_the_write_lock() {
         "open should not need the write lock: {:?}",
         opened.err()
     );
+}
+
+/// Several clients can start Palace for the first time at the same moment.
+#[test]
+fn everyone_can_open_a_palace_that_is_just_being_created() {
+    for round in 0..10 {
+        let tmp = TempDir::new().unwrap();
+        let db_path = tmp.path().join("palace.db");
+        let start = Arc::new(Barrier::new(6));
+        let clients: Vec<_> = (0..6)
+            .map(|n| {
+                let (db_path, start) = (db_path.clone(), Arc::clone(&start));
+                thread::spawn(move || {
+                    start.wait();
+                    let conn = db::open(&db_path)?;
+                    let note = format!("note from client {n}");
+                    store::add_drawer(&conn, "w", "r", &note, None, &note, 0, "test", 3.0)
+                })
+            })
+            .collect();
+
+        for client in clients {
+            let added = client.join().unwrap();
+            assert!(added.is_ok(), "round {round}: {:?}", added.err());
+        }
+        let conn = db::open(&db_path).unwrap();
+        assert_eq!(store::count_drawers(&conn).unwrap(), 6);
+    }
 }
 
 #[test]

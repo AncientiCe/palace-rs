@@ -16,6 +16,12 @@ This Rust implementation uses its own `0.x` version track.
   server are unchanged and do not open encrypted palaces. See "Using Palace as
   a library" in the README.
 
+### Fixed
+
+- **Starting several clients on a new palace no longer fails with "database is
+  locked".** When they created the file at the same moment, some gave up at
+  once instead of waiting.
+
 ## [0.20.21] - 2026-12-28
 
 ### Fixed

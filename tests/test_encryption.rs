@@ -176,7 +176,6 @@ fn a_copy_never_overwrites_a_file_or_leaves_a_failed_one_behind() {
 fn several_connections_can_use_an_encrypted_palace_at_once() {
     let tmp = TempDir::new().unwrap();
     let path = db_path(tmp.path());
-    drop(encryption::open(&path, &key(7)).unwrap());
     let start = Arc::new(Barrier::new(6));
     let writers: Vec<_> = (0..6)
         .map(|n| {
