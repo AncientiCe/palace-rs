@@ -208,8 +208,8 @@ enum Commands {
     Migrate {
         /// claude-mem or Python MemPalace directory, or a database file [default: ~/.mempalace]
         source: Option<PathBuf>,
-        /// Import from claude-mem's own directory ($CLAUDE_MEM_DATA_DIR, or ~/.claude-mem)
-        #[arg(long, conflicts_with = "source")]
+        /// Import from claude-mem: the given path, or its own directory ($CLAUDE_MEM_DATA_DIR, or ~/.claude-mem)
+        #[arg(long)]
         claude_mem: bool,
         /// Show what a claude-mem import would add without writing anything
         #[arg(long)]

@@ -13,6 +13,13 @@ This Rust implementation uses its own `0.x` version track.
   preinstalled `rustup`, and the build jobs can no longer write to the
   repository or its releases.
 
+### Fixed
+
+- **`palace migrate --claude-mem` now accepts a path.** `palace migrate
+  --claude-mem /path/to/claude-mem` was refused; it now imports from that
+  directory or database file. Without a path it still reads
+  `$CLAUDE_MEM_DATA_DIR`, or `~/.claude-mem`.
+
 ## [0.20.22] - 2026-12-28
 
 ### Added

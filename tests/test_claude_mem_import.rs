@@ -311,6 +311,36 @@ fn migrate_command_previews_then_imports() {
 }
 
 #[test]
+fn migrate_command_takes_a_path_together_with_the_claude_mem_flag() {
+    let (source, _path) = claude_mem_dir();
+    let elsewhere = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let palace_dir = home.path().join("new-palace");
+
+    // HOME and CLAUDE_MEM_DATA_DIR point at an empty folder: only the path can find the data.
+    let run = palace(
+        &palace_dir,
+        elsewhere.path(),
+        &["migrate", "--claude-mem", source.path().to_str().unwrap()],
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout).to_string();
+    assert!(run.status.success(), "{run:?}");
+    assert!(stdout.contains("Imported 3 observations and 1 session summary"));
+
+    let missing = palace(
+        &palace_dir,
+        source.path(),
+        &[
+            "migrate",
+            "--claude-mem",
+            elsewhere.path().to_str().unwrap(),
+        ],
+    );
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no claude-mem database found"));
+}
+
+#[test]
 fn dry_run_is_refused_for_sources_it_cannot_preview() {
     let source = TempDir::new().unwrap();
     let source_db = source.path().join("palace.db");
