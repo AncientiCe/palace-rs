@@ -24,6 +24,13 @@ palace migrate --claude-mem             # reads $CLAUDE_MEM_DATA_DIR, or ~/.clau
 palace migrate /path/to/claude-mem.db   # another directory, or a backup file
 ```
 
+`--claude-mem` and `--dry-run` also work together with a path.
+
+Checked on 2026-12-29 with Palace 0.20.22 against a database written by
+claude-mem 18.1.0: ten observations from two projects came across, a second run
+added nothing, and `palace search` found them. That database held no session
+summaries, so summaries are covered by Palace's own tests only.
+
 ### What comes across
 
 | claude-mem | Palace |

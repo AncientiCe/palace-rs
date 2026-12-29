@@ -53,6 +53,10 @@ Agent:  [palace_search → wing my_api, room decisions, filed 2026-09-03]
         The benchmark you ran is in the same drawer.
 ```
 
+**Coming from claude-mem or Python MemPalace?** One command brings your
+history across: `palace migrate --claude-mem`, or `palace migrate`. See
+[Coming from another memory tool](#-coming-from-another-memory-tool).
+
 **Using Palace? Tell me.** One line in
 [Show and tell](https://github.com/AncientiCe/palace-rs/discussions/categories/show-and-tell)
 about which agents you use it with and what it remembers for you helps more
@@ -597,7 +601,7 @@ Run `palace <command> --help` for every flag.
 | `palace upgrade-embeddings` | Re-embed everything with the active model (`--refresh-preferences` for preference spans) |
 | `palace embeddings …` | List, estimate, migrate to, verify, cut over to, or roll back [embedding models](#embedding-models) |
 | `palace migrate [path]` | Import Python MemPalace (default `~/.mempalace`) or another palace database ([migrating](docs/migrating.md)) |
-| `palace migrate --claude-mem [--dry-run]` | Import claude-mem's observations and session summaries, or preview it ([migrating](docs/migrating.md#from-claude-mem)) |
+| `palace migrate --claude-mem [path] [--dry-run]` | Import claude-mem's observations and session summaries, or preview it ([migrating](docs/migrating.md#from-claude-mem)) |
 | `palace compress` | Compress drawers to the AAAK dialect |
 
 **Servers**
