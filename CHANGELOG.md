@@ -6,6 +6,13 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Changed
+
+- **Release binaries are built and published without third-party GitHub
+  Actions.** The release workflow now uses GitHub's own `gh` and the
+  preinstalled `rustup`, and the build jobs can no longer write to the
+  repository or its releases.
+
 ## [0.20.22] - 2026-12-28
 
 ### Added
