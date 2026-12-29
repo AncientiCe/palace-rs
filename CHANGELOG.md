@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.23] - 2026-12-29
+
 ### Changed
 
 - **Release binaries are built and published without third-party GitHub
