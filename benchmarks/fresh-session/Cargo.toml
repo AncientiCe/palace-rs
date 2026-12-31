@@ -1,0 +1,12 @@
+[package]
+name = "palace-memory-benchmark"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+
+# Not part of the palace crate.
+[workspace]
