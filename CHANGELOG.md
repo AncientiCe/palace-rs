@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.26] - 2027-01-01
+
 ### Changed
 
 - **First sessions no longer search an empty palace.** While nothing is stored,
