@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.24] - 2027-01-01
+
 ### Fixed
 
 - **Search now finds facts.** `palace_search` and `palace search` only looked at
