@@ -10,4 +10,5 @@ Supported versions:
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| Latest release | Yes |
+| Older releases | No, please upgrade |

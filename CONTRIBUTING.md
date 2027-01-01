@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping improve `palace-rs`.
+Thanks for helping improve `palace-rs`. Everyone taking part is expected to
+follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Before opening a pull request:
 
