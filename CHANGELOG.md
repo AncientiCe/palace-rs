@@ -6,6 +6,8 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+## [0.20.25] - 2027-01-01
+
 ### Fixed
 
 - **Facts about the project you name come first.** Searching for "palace-rs

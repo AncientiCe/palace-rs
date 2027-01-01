@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "palace-rs"
-version = "0.20.24"
+version = "0.20.25"
 dependencies = [
  "anyhow",
  "aws-lc-sqlcipher",
