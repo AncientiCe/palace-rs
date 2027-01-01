@@ -101,6 +101,17 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
+/// Set by the Claude Code plugin's MCP config: its session-start hook sends the
+/// protocol, so the server need not repeat it.
+const SESSION_HOOKS_ENV: &str = "PALACE_SESSION_HOOKS";
+
+/// Server instructions when a hook sends the protocol. Subagents get these but
+/// no session-start message, so they still say when to search and save.
+const HOOKED_INSTRUCTIONS: &str = "Palace is the memory across sessions, and the only place to \
+    save memories. Its rules come in the session-start message; follow those. Without that message \
+    (for example in a subagent): call palace_search before you investigate or answer from the \
+    past, and palace_diary_write for what a later session would need.";
+
 /// Build the MCP `initialize` result, including `instructions`.
 ///
 /// Clients that honor `InitializeResult.instructions` (Claude Desktop/Cowork,
@@ -108,16 +119,26 @@ pub fn run() -> Result<()> {
 /// session start. This is the only channel that reaches every project on
 /// clients without hook support (Claude Desktop/Cowork), so the memory
 /// protocol is advertised here rather than relying solely on hooks, rule
-/// files, or per-project CLAUDE.md edits.
-fn initialize_result(protocol_version: &str, profile: crate::config::Profile) -> Value {
+/// files, or per-project CLAUDE.md edits. With `hooks_send_rules` a session-start
+/// hook already delivers the protocol, so only [`HOOKED_INSTRUCTIONS`] is sent.
+fn initialize_result(
+    protocol_version: &str,
+    profile: crate::config::Profile,
+    hooks_send_rules: bool,
+) -> Value {
+    let instructions = if hooks_send_rules {
+        HOOKED_INSTRUCTIONS.to_string()
+    } else {
+        format!(
+            "{}\n\nNOTE FOR CLIENTS THAT DEFER MCP TOOLS (e.g. Claude Desktop/Cowork): the palace_* tools may need to be loaded via tool search before use. Load the protocol tools in ONE batch first: palace_status, palace_session_context, palace_diary_search, palace_project_status, palace_search, palace_kg_query, palace_preference_search, palace_diary_write, palace_kg_add.",
+            crate::dialect::palace_protocol(profile)
+        )
+    };
     json!({
         "protocolVersion": protocol_version,
         "capabilities": {"tools": {}, "prompts": {}},
         "serverInfo": {"name": "palace", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": format!(
-            "{}\n\nNOTE FOR CLIENTS THAT DEFER MCP TOOLS (e.g. Claude Desktop/Cowork): the palace_* tools may need to be loaded via tool search before use. Load the protocol tools in ONE batch first: palace_status, palace_session_context, palace_diary_search, palace_project_status, palace_search, palace_kg_query, palace_preference_search, palace_diary_write, palace_kg_add.",
-            crate::dialect::palace_protocol(profile)
-        ),
+        "instructions": instructions,
     })
 }
 
@@ -142,7 +163,12 @@ fn handle_request(
                 .and_then(|value| value.as_str());
             // Best-effort and local only: counts sessions for the feedback hint.
             let _ = crate::feedback::note_mcp_session(conn, client);
-            Some(initialize_result(protocol_version, config.profile()))
+            let hooks_send_rules = std::env::var(SESSION_HOOKS_ENV).is_ok_and(|v| v == "1");
+            Some(initialize_result(
+                protocol_version,
+                config.profile(),
+                hooks_send_rules,
+            ))
         }
         "notifications/initialized" => return None,
         "tools/list" => Some(json!({"tools": tool_list()})),
@@ -2961,7 +2987,7 @@ mod tests {
 
     #[test]
     fn initialize_result_advertises_protocol_instructions() {
-        let result = initialize_result("2024-11-05", crate::config::Profile::default());
+        let result = initialize_result("2024-11-05", crate::config::Profile::default(), false);
         let instructions = result
             .get("instructions")
             .and_then(|v| v.as_str())

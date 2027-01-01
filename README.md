@@ -364,8 +364,9 @@ Auto-recall is limited to the current project. Drawers from your other
 project wings and diaries from other projects stay out. Topic wings still
 appear.
 
-All hooks fail open: if the palace is missing or empty, the agent works as
-normal.
+All hooks fail open: if the palace is missing, the agent works as normal. While
+the palace is empty, the hooks tell the agent there is nothing to look up and
+only ask it to save.
 
 ### The memory protocol
 
@@ -799,6 +800,7 @@ Settings load in this order: environment variables, then
 | `PALACE_MINE_TRACE` | off | `1` prints per-stage mining timings |
 | `PALACE_BUSY_TIMEOUT_MS` | `10000` | How long to wait, in milliseconds, for another palace process that is writing to the database. `0` turns waiting off (fail at once); it does not mean "no limit" |
 | `PALACE_MCP_MODE` | `local` | `local` or `remote` |
+| `PALACE_SESSION_HOOKS` | off | `1` makes the MCP server send a short note instead of the full protocol. The Claude Code plugin sets it because its session-start hook sends the protocol. Ignored in remote mode |
 | `PALACE_EMBEDDING_MODEL` | `minilm-l6-v2-q8` | Embedding model for new palaces (see [embedding models](#embedding-models)) |
 | `PALACE_EMBEDDING_LATENCY_BUDGET_MS` | 2x current p95 | Query-latency budget for `palace embeddings verify` |
 | `PALACE_EMBED_THREADS` | all cores | ONNX threads used for embedding |

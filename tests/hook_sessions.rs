@@ -10,6 +10,18 @@ fn test_db() -> rusqlite::Connection {
     palace::db::open_in_memory().unwrap()
 }
 
+/// A palace with one memory in it, unrelated to the prompts used here.
+fn stored_db() -> rusqlite::Connection {
+    let conn = test_db();
+    palace::mcp_server::dispatch_tool(
+        &conn,
+        &palace::config::PalaceConfig::new(),
+        "palace_remember",
+        &json!({"text": "Parcels leave at 15:15.", "wing": "shop", "room": "facts"}),
+    );
+    conn
+}
+
 #[test]
 fn unknown_session_has_no_activity() {
     let conn = test_db();
@@ -161,7 +173,7 @@ const PLAIN_PROMPT: &str = "add a flag to print the version string";
 
 #[test]
 fn prompt_reminds_claude_until_palace_is_used() {
-    let conn = test_db();
+    let conn = stored_db();
     let out = user_prompt_submit_response(&conn, &session_prompt(PLAIN_PROMPT), HookClient::Claude);
     assert!(
         context(&out).contains("Palace not consulted yet this session"),

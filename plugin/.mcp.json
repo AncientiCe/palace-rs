@@ -5,7 +5,10 @@
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/scripts/palace.js",
         "mcp"
-      ]
+      ],
+      "env": {
+        "PALACE_SESSION_HOOKS": "1"
+      }
     }
   }
 }

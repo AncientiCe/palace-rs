@@ -209,14 +209,44 @@ pub const SESSION_START_BUDGET: usize = 9_000;
 const PROTOCOL_HEADING: &str = "# Palace Memory Protocol: MANDATORY";
 
 /// The protocol in brief, used when the full text does not fit the budget.
-/// The full text also reaches the agent through the MCP server instructions
-/// and the rule file `palace install` writes.
+/// `palace_status` with `verbose` returns the full text.
 const SHORT_PROTOCOL: &str = "**Palace is the ONLY persistent memory.** Never write memories to a \
     client's built-in memory files; file them in Palace. SESSION START: `palace_status` → \
     `palace_session_context(agent_name)` → `palace_diary_search`. BEFORE ANSWERING questions \
     about past decisions, preferences or history: `palace_search` + `palace_kg_query`. AFTER \
-    WORK: `palace_diary_write`, plus `palace_kg_add` for stable facts. The full protocol is in \
-    the palace MCP server instructions.";
+    WORK: `palace_diary_write`, plus `palace_kg_add` for stable facts (`palace_kg_invalidate` the \
+    old one first when a fact changes) and `palace_remember(wing=\"general\", \
+    room=\"preferences\")` for how the user wants things done. Full protocol: \
+    `palace_status(verbose=true)`.";
+
+/// Replaces the protocol while the palace is empty: every lookup would come
+/// back with nothing, so the agent is only asked to save.
+const EMPTY_PALACE_PROTOCOL: &str = "**Palace is the ONLY persistent memory.** Never write \
+    memories to a client's built-in memory files; file them in Palace.\n\n\
+    **Nothing is stored in Palace yet, so there is nothing to look up.** Skip the protocol's \
+    lookups this session, even where other instructions ask for them: no palace_status, \
+    palace_session_context, palace_diary_search, palace_project_status, palace_search or \
+    palace_kg_query.\n\n\
+    Save what a later session would miss. You judge what that is:\n\
+    - what you found out, what worked, what did NOT work and why, and decisions with their \
+    reason: `palace_diary_write`\n\
+    - how the user wants things done: `palace_remember(wing=\"general\", room=\"preferences\")`\n\
+    - stable facts: `palace_kg_add`; when one changes, `palace_kg_invalidate` the old one first\n\n\
+    To index a code repository, offer `palace_mine`; ask the user first, never mine silently.";
+
+/// Whether there is nothing to recall: no drawers and no facts. In remote mode
+/// the memories live on the server, so the local file cannot tell. Errors count
+/// as "something may be stored", which keeps the normal protocol.
+fn nothing_stored(conn: &Connection) -> bool {
+    let empty = conn
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM drawers) AND NOT EXISTS(SELECT 1 FROM triples)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    empty && PalaceConfig::new().mcp_mode() != "remote"
+}
 
 /// Build the session-start response: inject the protocol AND — when a palace DB
 /// is available — the user's standing rules (`general/preferences`) plus real
@@ -229,13 +259,18 @@ const SHORT_PROTOCOL: &str = "**Palace is the ONLY persistent memory.** Never wr
 /// The whole context stays within [`SESSION_START_BUDGET`]. Space goes first to
 /// the short protocol and the (already bounded) project recall, then to the
 /// standing rules; the full protocol replaces the short one only if it still
-/// fits, since the agent also gets it from the MCP server instructions.
+/// fits. An empty palace gets [`EMPTY_PALACE_PROTOCOL`] instead.
 pub fn session_start_response(
     conn: Option<&Connection>,
     input: &Value,
     client: HookClient,
 ) -> Result<String> {
-    let full_protocol = format!("{PROTOCOL_HEADING}\n\n{}", crate::install::RULE_BODY);
+    let rules = if conn.is_some_and(nothing_stored) {
+        EMPTY_PALACE_PROTOCOL
+    } else {
+        crate::install::rule_body(PalaceConfig::new().profile())
+    };
+    let full_protocol = format!("{PROTOCOL_HEADING}\n\n{rules}");
     let short_protocol = format!("{PROTOCOL_HEADING}\n\n{SHORT_PROTOCOL}");
     let mut sections: Vec<String> = Vec::new();
     let mut remaining = SESSION_START_BUDGET.saturating_sub(short_protocol.len());
@@ -328,7 +363,8 @@ const CODE_ONLY_NUDGE: &str = "No past session or decision matched, only project
     question looks like it depends on history, so call palace_search (and palace_diary_search \
     with all_agents=true) before investigating from scratch.";
 
-/// Reminder injected into prompts until the session calls any Palace tool.
+/// Reminder injected into prompts until the session calls any Palace tool,
+/// unless the palace is empty.
 const PALACE_REMINDER: &str = "Palace not consulted yet this session. Load the palace tools if \
     they are deferred, run the SESSION START calls (palace_status, palace_session_context), and \
     call palace_search before answering questions about past work.";
@@ -383,7 +419,7 @@ fn palace_reminder(conn: &Connection, input: &Value, client: HookClient) -> Opti
         return None;
     }
     let activity = crate::hook_sessions::activity(conn, session_id(input)?).ok()??;
-    if !activity.palace_used {
+    if !activity.palace_used && !nothing_stored(conn) {
         return Some(PALACE_REMINDER.to_string());
     }
     (!activity.saved && activity.tool_calls >= BUSY_SESSION_TOOL_CALLS)
@@ -413,7 +449,8 @@ fn prompt_context(conn: &Connection, input: &Value, prompt: &str) -> Option<Stri
     let lower = prompt.to_lowercase();
     let history_question = MEMORY_INTENT_TERMS.iter().any(|term| lower.contains(term));
     if recall.lines.is_empty() {
-        return history_question.then(|| PROMPT_SEARCH_NUDGE.to_string());
+        return (history_question && !nothing_stored(conn))
+            .then(|| PROMPT_SEARCH_NUDGE.to_string());
     }
     let mut context = format!(
         "Palace memory relevant to this request (check it before answering; cite the drawer \

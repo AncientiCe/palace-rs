@@ -374,6 +374,7 @@ fn user_prompt_submit_ranks_translation_files_below_code() {
 #[test]
 fn user_prompt_submit_nudges_history_questions_without_hits() {
     let conn = test_db();
+    remember(&conn, "Parcels leave at 15:15.", "shop");
     let out = user_prompt_submit_response(
         &conn,
         &prompt("what happened last time we touched the release pipeline?"),
@@ -746,6 +747,10 @@ fn session_start_stays_within_budget_with_many_long_rules() {
     assert!(
         ctx.contains("palace_preference_search"),
         "left-out rules point at preference search: {ctx}"
+    );
+    assert!(
+        ctx.contains("palace_status(verbose=true)"),
+        "the short protocol says where the full one is: {ctx}"
     );
 }
 
