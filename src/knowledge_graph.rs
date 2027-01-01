@@ -476,7 +476,8 @@ const LEAST_COVERAGE: f64 = 0.4;
 /// must also carry a fair share of the query's weight: rare words weigh more than
 /// words many facts share, and words no fact holds weigh nothing. A word found
 /// only in the object counts half, because it says less about what the fact is
-/// about. Equally close facts come newest first.
+/// about. Facts about a joined name in the query, such as "palace-rs", come before
+/// the others, and equally close facts come newest first.
 pub fn search_current(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Triple>> {
     let terms: Vec<String> = crate::reranker::meaningful_terms(query)
         .into_iter()
@@ -549,11 +550,36 @@ pub fn search_current(conn: &Connection, query: &str, limit: usize) -> Result<Ve
         .filter(|(score, _)| *score >= least)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // The terms leave out short parts of a name, such as the "rs" in "palace-rs".
+    let names = joined_names(query);
+    scored.sort_by_cached_key(|(_, fact)| {
+        !joined_names(&fact.subject)
+            .iter()
+            .any(|name| names.iter().any(|asked| continues(name, asked)))
+    });
     Ok(scored
         .into_iter()
         .take(limit)
         .map(|(_, fact)| fact)
         .collect())
+}
+
+/// The words of `text` that are joined from several parts, such as "palace-rs".
+fn joined_names(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|word| {
+            let word = word.trim_matches(|ch: char| !ch.is_alphanumeric());
+            word.strip_suffix("'s").unwrap_or(word).to_lowercase()
+        })
+        .filter(|word| word.contains(|ch: char| !ch.is_alphanumeric()))
+        .collect()
+}
+
+/// True when `name` is `asked` or goes on after it, as "palace-rs-docs" does
+/// after "palace-rs".
+fn continues(name: &str, asked: &str) -> bool {
+    name.strip_prefix(asked)
+        .is_some_and(|rest| !rest.starts_with(|ch: char| ch.is_alphanumeric()))
 }
 
 /// True when `words` holds `term` or a close inflection of it ("pickup" and

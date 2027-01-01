@@ -6,6 +6,14 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Facts about the project you name come first.** Searching for "palace-rs
+  latest release" could list another project's release first, because short
+  parts of a name such as "rs" are ignored. Facts about a joined name in the
+  question, such as `palace-rs`, now lead the list. Only the list of facts
+  changes; other search results stay the same.
+
 ## [0.20.24] - 2027-01-01
 
 ### Fixed

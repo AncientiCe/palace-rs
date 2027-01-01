@@ -1418,3 +1418,78 @@ fn library_search_scoped_to_a_wing_never_returns_facts() {
         palace::searcher::search_memories(&conn, "Nordfracht pickup time", Some("other"), None, 5);
     assert!(response.get("facts").is_none(), "{response}");
 }
+
+#[test]
+fn search_puts_facts_about_the_project_named_in_the_question_first() {
+    let conn = test_db();
+    add_fact(&conn, "palace", "default_model", "MiniLM");
+    add_fact(&conn, "palace-rs", "latest_release", "0.20.24");
+    add_fact(&conn, "palace server", "latest_release", "0.8.4");
+    add_fact(
+        &conn,
+        "impact-rs",
+        "latest_release",
+        "0.11.1, the version in Cargo.toml",
+    );
+
+    let first = |query: &str| found_facts(&conn, query).remove(0);
+    assert_eq!(first("palace-rs latest release version"), "0.20.24");
+    assert_eq!(
+        first("What is the latest release version of Palace-RS?"),
+        "0.20.24"
+    );
+    assert_eq!(
+        first("latest release version of the palace server"),
+        "0.8.4"
+    );
+    assert_eq!(
+        first("latest release version of impact-rs"),
+        "0.11.1, the version in Cargo.toml"
+    );
+}
+
+#[test]
+fn a_named_project_keeps_its_newest_fact_first_and_common_words_are_no_names() {
+    let conn = test_db();
+    add_fact(&conn, "aice-home", "classifier_model", "v6");
+    add_fact(&conn, "aice-home live install", "classifier_model", "v7");
+    add_fact(&conn, "Palace", "test_folder_for_a_release", "scratch");
+    add_fact(&conn, "palace-rs", "how_to_make_a_release", "push the tag");
+
+    assert_eq!(
+        found_facts(&conn, "aice-home classifier model"),
+        ["v7", "v6"]
+    );
+    assert_eq!(
+        found_facts(&conn, "how do I make a release of palace")[0],
+        "push the tag"
+    );
+}
+
+#[test]
+fn a_named_project_includes_names_that_continue_it() {
+    let conn = test_db();
+    add_fact(&conn, "palace-server", "license_seats", "checked on login");
+    add_fact(
+        &conn,
+        "palace-server-license",
+        "public_price",
+        "on the website",
+    );
+    add_fact(&conn, "palace-serverless", "license_price", "none");
+
+    let facts = found_facts(&conn, "palace-server license");
+    assert_eq!(facts, ["on the website", "checked on login", "none"]);
+}
+
+#[test]
+fn naming_a_project_does_not_bring_up_its_unrelated_facts() {
+    let conn = test_db();
+    add_fact(&conn, "palace-rs", "default_model", "MiniLM");
+    add_fact(&conn, "installer", "windows_folder", "Programs");
+
+    assert_eq!(
+        found_facts(&conn, "palace-rs installer windows folder"),
+        ["Programs"]
+    );
+}
