@@ -333,6 +333,11 @@ with score provenance (`combined`, `cosine`, `bm25`, `coding_boost`,
 chunks right before and after each hit in its source file. Pass
 `context: false` to `palace_search` to leave those out.
 
+A search also returns up to three current knowledge-graph facts that share words
+with the question, so a fact saved with `palace_kg_add` is found without knowing
+its exact subject. Facts belong to no wing: they appear whatever `wing` or `room`
+you filter by. Ended facts are left out; `palace_kg_query` still shows them.
+
 A question in plain words favours memories you or your agent filed over mined
 project files that share its words. A query that names code (an identifier, a
 path, a file name) ranks filed and mined drawers alike.

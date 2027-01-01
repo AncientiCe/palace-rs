@@ -928,6 +928,10 @@ fn tool_search(conn: &Connection, args: &Value) -> Value {
         options,
     );
     if response.get("error").is_none() {
+        let facts = matching_facts(conn, response["sanitized_query"].as_str().unwrap_or(&query));
+        if !facts.is_empty() {
+            response["facts"] = facts.into();
+        }
         match crate::slow_search::note(conn, &timing, jiff::Timestamp::now()) {
             Ok(Some(hint)) => response["slow_search"] = hint,
             Ok(None) => {}
@@ -935,6 +939,28 @@ fn tool_search(conn: &Connection, args: &Value) -> Value {
         }
     }
     response
+}
+
+/// Current facts about the query. They belong to no wing, so the search's wing
+/// and room filters don't apply to them.
+fn matching_facts(conn: &Connection, query: &str) -> Vec<Value> {
+    match kg::search_current(conn, query, crate::searcher::MAX_FACTS) {
+        Ok(facts) => facts
+            .into_iter()
+            .map(|fact| {
+                json!({
+                    "subject": fact.subject,
+                    "predicate": fact.predicate,
+                    "object": fact.object,
+                    "valid_from": fact.valid_from,
+                })
+            })
+            .collect(),
+        Err(err) => {
+            warn!(error = %err, "Palace MCP: failed to search facts");
+            Vec::new()
+        }
+    }
 }
 
 fn tool_check_duplicate(conn: &Connection, args: &Value) -> Value {
@@ -2403,7 +2429,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "palace_search",
-            "description": "Semantic search. Returns verbatim drawer content with similarity scores, plus the chunks right before and after each hit (source_context).",
+            "description": "Semantic search. Returns verbatim drawer content with similarity scores, plus the chunks right before and after each hit (source_context), and current knowledge-graph facts about the query (facts), from any wing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

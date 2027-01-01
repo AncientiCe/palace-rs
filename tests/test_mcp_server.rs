@@ -1278,3 +1278,143 @@ fn list_drawers_verbose_includes_every_field() {
     assert_eq!(drawer["chunk_index"], 0);
     assert!(result.get("more").is_none());
 }
+
+// ── Facts in search ───────────────────────────────────────────────────────
+
+fn call(conn: &rusqlite::Connection, tool: &str, args: serde_json::Value) -> serde_json::Value {
+    palace::mcp_server::dispatch_tool(conn, &palace::config::PalaceConfig::new(), tool, &args)
+}
+
+fn add_fact(conn: &rusqlite::Connection, subject: &str, predicate: &str, object: &str) {
+    let args = serde_json::json!({"subject": subject, "predicate": predicate, "object": object});
+    assert_eq!(call(conn, "palace_kg_add", args)["success"], true);
+}
+
+fn found_facts(conn: &rusqlite::Connection, query: &str) -> Vec<String> {
+    let response = call(conn, "palace_search", serde_json::json!({"query": query}));
+    response["facts"]
+        .as_array()
+        .map(|facts| {
+            facts
+                .iter()
+                .map(|fact| fact["object"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn search_finds_a_memory_saved_only_as_a_fact() {
+    let conn = test_db();
+    add_fact(
+        &conn,
+        "Nordfracht pickup",
+        "pickup_time",
+        "Mon-Thu 15:15, Fri 13:45",
+    );
+    add_fact(&conn, "billing service", "uses_queue", "SQLite");
+
+    for query in [
+        "Nordfracht pickup time",
+        "Nordfracht pickup time cutoff for same-day parcels",
+        "when does Nordfracht pick up, which pickups are today?",
+    ] {
+        assert_eq!(
+            found_facts(&conn, query),
+            ["Mon-Thu 15:15, Fri 13:45"],
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn search_returns_the_current_fact_and_not_the_one_it_replaced() {
+    let conn = test_db();
+    add_fact(&conn, "Nordfracht", "pickup_time", "16:00");
+    call(
+        &conn,
+        "palace_kg_invalidate",
+        serde_json::json!({"subject": "Nordfracht", "predicate": "pickup_time", "object": "16:00"}),
+    );
+    add_fact(&conn, "Nordfracht", "pickup_time", "15:15");
+
+    assert_eq!(found_facts(&conn, "Nordfracht pickup time"), ["15:15"]);
+}
+
+#[test]
+fn search_leaves_facts_out_when_none_is_about_the_question() {
+    let conn = test_db();
+    add_fact(
+        &conn,
+        "billing service",
+        "uses_queue",
+        "SQLite, checked at release time",
+    );
+    add_fact(&conn, "Nordfracht", "pickup_time", "15:15");
+
+    let response = call(
+        &conn,
+        "palace_search",
+        serde_json::json!({"query": "what time is the dentist appointment"}),
+    );
+    assert!(response["results"].is_array());
+    assert!(response.get("facts").is_none(), "{response}");
+}
+
+#[test]
+fn search_leaves_out_facts_that_share_only_side_words_with_the_question() {
+    let conn = test_db();
+    add_fact(&conn, "desk voice", "turn_language", "German");
+    add_fact(
+        &conn,
+        "desk",
+        "opening_hours",
+        "9 to 5, fix dates at Easter",
+    );
+    add_fact(&conn, "timeout", "default", "30 seconds");
+
+    assert!(found_facts(&conn, "desk voice turn timeout fix") == ["German"]);
+}
+
+#[test]
+fn search_prefers_what_a_fact_is_about_over_words_in_its_text() {
+    let conn = test_db();
+    add_fact(&conn, "palace", "latest_release", "0.20.23");
+    // Newer, so it would come first if words in the text counted in full.
+    add_fact(
+        &conn,
+        "showcase",
+        "release_link",
+        "the latest palace release on GitHub",
+    );
+
+    assert_eq!(found_facts(&conn, "latest palace release")[0], "0.20.23");
+}
+
+#[test]
+fn search_puts_the_closest_fact_first_and_returns_only_a_few() {
+    let conn = test_db();
+    for number in 0..20 {
+        add_fact(
+            &conn,
+            "Nordfracht",
+            &format!("depot_{number}"),
+            "pickup possible",
+        );
+    }
+    add_fact(&conn, "Nordfracht", "pickup_time", "15:15");
+
+    let facts = found_facts(&conn, "Nordfracht pickup time");
+    assert_eq!(facts[0], "15:15");
+    assert!(facts.len() <= 3, "{facts:?}");
+}
+
+#[test]
+fn library_search_scoped_to_a_wing_never_returns_facts() {
+    let conn = test_db();
+    add_fact(&conn, "Nordfracht", "pickup_time", "15:15");
+
+    let response =
+        palace::searcher::search_memories(&conn, "Nordfracht pickup time", Some("other"), None, 5);
+    assert!(response.get("facts").is_none(), "{response}");
+}

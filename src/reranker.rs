@@ -60,7 +60,7 @@ fn interaction_score(query: &str, text: &str) -> f64 {
     (overlap * 0.75 + phrase + preference).min(1.0)
 }
 
-fn meaningful_terms(text: &str) -> HashSet<String> {
+pub(crate) fn meaningful_terms(text: &str) -> HashSet<String> {
     tokenize(text)
         .into_iter()
         .filter(|term| term.len() > 2 && !STOP_WORDS.contains(&term.as_str()))

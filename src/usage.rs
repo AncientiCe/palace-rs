@@ -288,6 +288,9 @@ fn classify_search(event: &mut UsageEvent, result: &Value) {
             "top_drawer_ids": top_drawer_ids,
             "top_drawer_id": top_drawer_ids.first().copied(),
         });
+    } else if let Some(facts) = result.get("facts").and_then(Value::as_array) {
+        event.outcome = "kg_fact".to_string();
+        event.result_count = facts.len() as i64;
     } else {
         event.outcome = "miss".to_string();
     }

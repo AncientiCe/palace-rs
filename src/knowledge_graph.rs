@@ -466,6 +466,114 @@ pub fn query_entity(
     Ok(results)
 }
 
+/// Share of a query's weight a fact must cover to be returned with a search.
+const LEAST_COVERAGE: f64 = 0.4;
+
+/// Current facts that are about the words of `query`, closest first.
+///
+/// A fact needs a word of the query in its subject or predicate, and at least
+/// two of the query's words overall, unless the query has only one. Its words
+/// must also carry a fair share of the query's weight: rare words weigh more than
+/// words many facts share, and words no fact holds weigh nothing. A word found
+/// only in the object counts half, because it says less about what the fact is
+/// about. Equally close facts come newest first.
+pub fn search_current(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Triple>> {
+    let terms: Vec<String> = crate::reranker::meaningful_terms(query)
+        .into_iter()
+        .collect();
+    if terms.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT s.name, t.predicate, o.name, t.valid_from, t.confidence, t.source_closet
+         FROM triples t
+         JOIN entities s ON t.subject = s.id
+         JOIN entities o ON t.object = o.id
+         WHERE t.valid_to IS NULL
+         ORDER BY COALESCE(t.valid_from, t.extracted_at) DESC, t.rowid DESC",
+    )?;
+    let facts = stmt
+        .query_map([], |r| {
+            Ok(Triple {
+                direction: "outgoing".into(),
+                subject: r.get(0)?,
+                predicate: r.get(1)?,
+                object: r.get(2)?,
+                valid_from: r.get(3)?,
+                valid_to: None,
+                confidence: r.get(4)?,
+                source_closet: r.get(5)?,
+                current: true,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("reading current facts")?;
+
+    let fact_count = facts.len() as f64;
+    let mut facts_with_term = vec![0usize; terms.len()];
+    let mut candidates = Vec::new();
+    for fact in facts {
+        let about = crate::ranker::tokenize(&format!("{} {}", fact.subject, fact.predicate));
+        let object = crate::ranker::tokenize(&fact.object);
+        let in_about: Vec<bool> = terms.iter().map(|term| has_word(&about, term)).collect();
+        let matched: Vec<usize> = (0..terms.len())
+            .filter(|&i| in_about[i] || has_word(&object, &terms[i]))
+            .collect();
+        for &i in &matched {
+            facts_with_term[i] += 1;
+        }
+        if in_about.contains(&true) && matched.len() >= terms.len().min(2) {
+            let matched: Vec<(usize, f64)> = matched
+                .into_iter()
+                .map(|i| (i, if in_about[i] { 1.0 } else { 0.5 }))
+                .collect();
+            candidates.push((fact, matched));
+        }
+    }
+
+    let weights: Vec<f64> = facts_with_term
+        .iter()
+        .map(|&count| match count {
+            0 => 0.0,
+            count => (1.0 + fact_count / count as f64).ln(),
+        })
+        .collect();
+    let least = weights.iter().sum::<f64>() * LEAST_COVERAGE;
+    let mut scored: Vec<(f64, Triple)> = candidates
+        .into_iter()
+        .map(|(fact, matched)| {
+            let score: f64 = matched.iter().map(|&(i, part)| weights[i] * part).sum();
+            (score, fact)
+        })
+        .filter(|(score, _)| *score >= least)
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(scored
+        .into_iter()
+        .take(limit)
+        .map(|(_, fact)| fact)
+        .collect())
+}
+
+/// True when `words` holds `term` or a close inflection of it ("pickup" and
+/// "pickups", "pick" and "pickup").
+fn has_word(words: &[String], term: &str) -> bool {
+    const SHORTEST_STEM: usize = 4;
+    const LONGEST_ENDING: usize = 3;
+    words.iter().any(|word| {
+        let (short, long) = if word.len() <= term.len() {
+            (word.as_str(), term)
+        } else {
+            (term, word.as_str())
+        };
+        short == long
+            || (short.len() >= SHORTEST_STEM
+                && long.len() - short.len() <= LONGEST_ENDING
+                && long.starts_with(short))
+    })
+}
+
 /// Get all triples with a given relationship type.
 pub fn query_relationship(
     conn: &Connection,

@@ -12,6 +12,9 @@ use anyhow::Result;
 use rusqlite::Connection;
 use std::time::Instant;
 
+/// Most knowledge-graph facts shown with one search.
+pub(crate) const MAX_FACTS: usize = 3;
+
 /// Print search results to stdout in the same format as the Python version.
 pub fn search_and_print(
     conn: &Connection,
@@ -65,8 +68,22 @@ pub fn search_and_print(
     }
     println!("{}\n", "=".repeat(60));
 
+    let facts = crate::knowledge_graph::search_current(conn, effective_query, MAX_FACTS)?;
+    if !facts.is_empty() {
+        println!("  Facts:");
+        for fact in &facts {
+            println!(
+                "      {} → {} → {}",
+                fact.subject, fact.predicate, fact.object
+            );
+        }
+        println!();
+    }
+
     if results.is_empty() {
-        println!("  No results found for: \"{query}\"");
+        if facts.is_empty() {
+            println!("  No results found for: \"{query}\"");
+        }
         return Ok(timing);
     }
 

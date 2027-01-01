@@ -6,6 +6,15 @@ This Rust implementation uses its own `0.x` version track.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Search now finds facts.** `palace_search` and `palace search` only looked at
+  drawers, so something saved only with `palace_kg_add` stayed hidden unless you
+  asked `palace_kg_query` for its exact subject. Both now also return up to three
+  current facts that share words with the question. Ended facts are left out.
+  The library's `search_memories` functions are unchanged; apps that embed the
+  crate can call `knowledge_graph::search_current`.
+
 ## [0.20.23] - 2026-12-29
 
 ### Changed
