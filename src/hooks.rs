@@ -227,11 +227,14 @@ const EMPTY_PALACE_PROTOCOL: &str = "**Palace is the ONLY persistent memory.** N
     lookups this session, even where other instructions ask for them: no palace_status, \
     palace_session_context, palace_diary_search, palace_project_status, palace_search or \
     palace_kg_query.\n\n\
-    Save what a later session would miss. You judge what that is:\n\
-    - what you found out, what worked, what did NOT work and why, and decisions with their \
-    reason: `palace_diary_write`\n\
-    - how the user wants things done: `palace_remember(wing=\"general\", room=\"preferences\")`\n\
-    - stable facts: `palace_kg_add`; when one changes, `palace_kg_invalidate` the old one first\n\n\
+    After any substantive task, fix, decision or discovery, save BOTH, in the same step. You \
+    judge what a later session would miss:\n\
+    1. `palace_diary_write`: what happened, what worked, what did NOT work and why, and \
+    decisions with their reason\n\
+    2. `palace_kg_add`: each fact that stays true or can change later, such as an open bug, a \
+    time, a limit or a decision. When one changes, `palace_kg_invalidate` the old one first\n\n\
+    Save how the user wants things done with `palace_remember(wing=\"general\", \
+    room=\"preferences\")`.\n\n\
     To index a code repository, offer `palace_mine`; ask the user first, never mine silently.";
 
 /// Whether there is nothing to recall: no drawers and no facts. In remote mode

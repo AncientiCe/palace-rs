@@ -9,9 +9,10 @@ This Rust implementation uses its own `0.x` version track.
 ### Changed
 
 - **First sessions no longer search an empty palace.** While nothing is stored,
-  the session-start hook says so and only asks the agent to save, and the prompt
-  hook stops telling it to run the start-up calls. The normal protocol returns
-  with the first saved drawer or fact. In remote mode nothing changes, because
+  the session-start hook says so and only asks the agent to save a note and the
+  facts that go with it, and the prompt hook stops telling it to run the
+  start-up calls. The normal protocol returns with the first saved drawer or
+  fact. In remote mode nothing changes, because
   the memories are on the server.
 - **The Claude Code plugin sends the protocol once.** The session-start hook and
   the MCP server both sent the full text. The plugin's server now sends a short

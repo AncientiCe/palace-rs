@@ -85,6 +85,18 @@ fn empty_palace_says_so_and_still_asks_to_save() {
     }
 }
 
+/// Agents that saw facts as one item in a list wrote a note and stopped, so
+/// the fact has to be asked for along with it.
+#[test]
+fn empty_palace_asks_for_a_note_and_a_fact() {
+    let store = TempDir::new().unwrap();
+    let text = hook(store.path(), "session-start", &[], "");
+    let both = text.find("save BOTH").unwrap_or_else(|| panic!("{text}"));
+    let note = text.find("1. `palace_diary_write`").unwrap();
+    let fact = text.find("2. `palace_kg_add`").unwrap();
+    assert!(both < note && note < fact, "{text}");
+}
+
 #[test]
 fn empty_palace_does_not_send_prompts_looking_for_memories() {
     let store = TempDir::new().unwrap();
