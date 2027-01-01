@@ -25,6 +25,31 @@ Palace against no memory, averaged over the five bugs, with a 95% interval from 
 
 Saving the finding is not free: the first session cost $0.267 with Palace and $0.200 without. Both sessions together cost $0.348 and $0.382.
 
+## Run again
+
+All 45 runs repeated on 1 January 2027 with the code of Palace 0.20.24, where search also returns saved facts. Nothing else changed. Second session, averages of 15 runs per side:
+
+| | Without memory | With Palace | Told the answer |
+|---|---|---|---|
+| Bug fixed | 15/15 | 15/15 | 15/15 |
+| List price | $0.202 | $0.076 | $0.102 |
+| Work steps (read, search, edit) | 58.8 | 5.3 | 8.0 |
+| Palace calls | 0 | 5.1 | 0 |
+| Seconds | 37 | 18 | 18 |
+| Tokens, cached ones included | 125,081 | 95,306 | 90,713 |
+
+Palace against no memory:
+
+- price: 61% lower (56% to 67%)
+- work steps: 91% fewer (90% to 92%)
+- tokens: 17% fewer, but the interval runs from 39% fewer to 1% more, so this run does not confirm a token saving
+
+The first session cost $0.258 with Palace and $0.202 without. Both sessions together cost $0.334 and $0.404.
+
+Four of the 75 sessions cost $0.43 to $0.48 because the agent read all rules in one huge search result: two that were told the answer, one second session without memory, one first session with Palace. That is why "told" looks worse here. The median second session cost $0.182 without memory, $0.074 with Palace and $0.048 when told. In the first run it was $0.180, $0.078 and $0.042.
+
+The new search made no difference here: Palace had already shown the finding at the start, and agents searched once in 15 second sessions.
+
 ## The problem
 
 A generated Python package prices the orders of three shops. It has 180 price rules, one per file. In one rule the code does not do what its docstring says, for example "24 kg or more" written as "more than 24 kg". There are five such bugs, each in its own package. The report only says that a few customers were charged a wrong total.
@@ -33,7 +58,7 @@ A generated Python package prices the orders of three shops. It has 180 price ru
 2. The code is put back as it was.
 3. Session 2 starts from nothing, is told that the freeze is over, and has to fix the bug. Hidden tests decide whether it did.
 
-Both sides get the same model (claude-sonnet-5-6), prompts and `CLAUDE.md`. Claude Code's own memory is off. Palace starts empty and its plugin is unchanged (0.20.23). Agents can read and edit files but not run code.
+Both sides get the same model (claude-sonnet-5-6), prompts and `CLAUDE.md`. Claude Code's own memory is off. Palace starts empty and its plugin is unchanged (0.20.23 in the first run). Agents can read and edit files but not run code.
 
 ## What this does not show
 
@@ -55,7 +80,10 @@ One run failed because of a file lock on Windows and was repeated. Its row is st
 
 ```
 cargo run -- report
+cargo run -- report results/rerun
 ```
+
+The second run is in `results/rerun/`, in the same form.
 
 ## Run it yourself
 
